@@ -1,0 +1,391 @@
+diff --git a/src/ipc.rs b/src/ipc.rs
+index 16e859096..d97e9d1c7 100644
+--- a/src/ipc.rs
++++ b/src/ipc.rs
+@@ -1144,6 +1144,16 @@ async fn handle(data: Data, stream: &mut Connection) {
+         }
+         Data::SyncConfig(Some(configs)) => {
+             let (config, config2) = *configs;
++            #[cfg(target_os = "macos")]
++            {
++                let (pid, euid, role) = config::id_diagnostic_context();
++                let incoming = config::id_diagnostic_state(&config.id);
++                hbb_common::throttled_log!(
++                    config::ID_DIAGNOSTIC_INTERVAL,
++                    info,
++                    "id-diagnostic pid={pid} euid={euid} role={role} event=id_sync source=config_push incoming={incoming}"
++                );
++            }
+             let _chk = CheckIfRestart::new();
+             if let Err(error) = crate::trusted_devices::config::update(move || {
+                 #[cfg(any(target_os = "linux", target_os = "macos"))]
+@@ -2070,7 +2080,19 @@ pub fn get_id() -> String {
+             if let Ok(Some(v2)) = get_config("salt") {
+                 Config::set_salt(&v2);
+             }
+-            if v != Config::get_id() {
++            let local_id = Config::get_id();
++            if v != local_id {
++                #[cfg(target_os = "macos")]
++                {
++                    let (pid, euid, role) = config::id_diagnostic_context();
++                    let before = config::id_diagnostic_state(&local_id);
++                    let incoming = config::id_diagnostic_state(&v);
++                    hbb_common::throttled_log!(
++                        config::ID_DIAGNOSTIC_INTERVAL,
++                        info,
++                        "id-diagnostic pid={pid} euid={euid} role={role} event=id_sync source=main_ipc before={before} incoming={incoming}"
++                    );
++                }
+                 Config::set_key_confirmed(false);
+                 Config::set_id(&v);
+             }
+diff --git a/src/server.rs b/src/server.rs
+index a25c9cbd8..9852ebb00 100644
+--- a/src/server.rs
++++ b/src/server.rs
+@@ -756,6 +756,11 @@ pub async fn start_server(is_server: bool, no_server: bool) {
+                                 );
+                                 #[cfg(not(target_os = "windows"))]
+                                 {
++                                    #[cfg(target_os = "macos")]
++                                    hbb_common::config::id_diagnostic(format_args!(
++                                        "event=id_sync source=server_config incoming={}",
++                                        hbb_common::config::id_diagnostic_state(&config.id)
++                                    ));
+                                     if Config::set(config) {
+                                         log::info!("config synced");
+                                     }
+@@ -885,6 +890,13 @@ async fn sync_and_watch_config_dir(sync_done_tx: Option<tokio::sync::oneshot::Se
+                             match data {
+                                 Data::SyncConfig(Some(configs)) => {
+                                     let (config, config2) = *configs;
++                                    #[cfg(target_os = "macos")]
++                                    hbb_common::config::id_diagnostic(format_args!(
++                                        "event=id_sync source=root_config before={} incoming={} eligible={}",
++                                        hbb_common::config::id_diagnostic_state(&cfg0.0.id),
++                                        hbb_common::config::id_diagnostic_state(&config.id),
++                                        !config.is_empty()
++                                    ));
+                                     let _chk = crate::ipc::CheckIfRestart::new();
+                                     #[cfg(target_os = "macos")]
+                                     let _chk_pk = crate::CheckIfResendPk::new();
+diff --git a/libs/hbb_common/src/config.rs b/libs/hbb_common/src/config.rs
+index 3a84920..7006c11 100644
+--- a/libs/hbb_common/src/config.rs
++++ b/libs/hbb_common/src/config.rs
+@@ -51,6 +51,8 @@ pub const REG_INTERVAL: i64 = 15_000;
+ pub const COMPRESS_LEVEL: i32 = 3;
+ const SERIAL: i32 = 3;
+ const CONFIG_STORE_LOG_INTERVAL: Duration = Duration::from_secs(30);
++#[cfg(target_os = "macos")]
++pub const ID_DIAGNOSTIC_INTERVAL: Duration = Duration::from_secs(1);
+
+ #[cfg(target_os = "macos")]
+ lazy_static::lazy_static! {
+@@ -716,7 +718,11 @@ fn try_load_path_for_store<T: serde::Serialize + serde::de::DeserializeOwned + D
+ pub fn load_path<T: serde::Serialize + serde::de::DeserializeOwned + Default + std::fmt::Debug>(
+     file: PathBuf,
+ ) -> T {
+-    let cfg = match confy::load_path(&file) {
++    loaded_config(&file, confy::load_path(&file))
++}
++
++fn loaded_config<T: Default>(file: &Path, loaded: Result<T, confy::ConfyError>) -> T {
++    match loaded {
+         Ok(config) => config,
+         Err(err) => {
+             if let confy::ConfyError::GeneralLoadError(err) = &err {
+@@ -727,8 +733,56 @@ pub fn load_path<T: serde::Serialize + serde::de::DeserializeOwned + Default + s
+             log::error!("Failed to load config '{}': {}", file.display(), err);
+             T::default()
+         }
++    }
++}
++
++#[cfg(target_os = "macos")]
++pub fn id_diagnostic_state(id: &str) -> &'static str {
++    match id {
++        "" => "empty",
++        "0" => "zero",
++        _ => "nonzero",
++    }
++}
++
++#[cfg(target_os = "macos")]
++pub fn id_diagnostic_context() -> (u32, u32, &'static str) {
++    let mut args = std::env::args_os();
++    let executable = args.next();
++    let role = match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
++        Some("--server") => "server",
++        Some("--service") => "service",
++        Some("--get-id") => "get_id",
++        Some("--update") => "update",
++        Some("--tray") => "tray",
++        _ if executable
++            .as_deref()
++            .and_then(|path| Path::new(path).file_name())
++            == Some(std::ffi::OsStr::new("service")) =>
++        {
++            "service"
++        }
++        _ => "app",
+     };
+-    cfg
++    (std::process::id(), unsafe { libc::geteuid() }, role)
++}
++
++#[cfg(target_os = "macos")]
++pub fn id_diagnostic(event: std::fmt::Arguments<'_>) {
++    let (pid, euid, role) = id_diagnostic_context();
++    log::info!("id-diagnostic pid={pid} euid={euid} role={role} {event}");
++}
++
++#[cfg(target_os = "macos")]
++fn log_id_change(source: &str, before: &str, after: &str) {
++    let (pid, euid, role) = id_diagnostic_context();
++    let before = id_diagnostic_state(before);
++    let after = id_diagnostic_state(after);
++    crate::throttled_log!(
++        ID_DIAGNOSTIC_INTERVAL,
++        info,
++        "id-diagnostic pid={pid} euid={euid} role={role} event=id_change source={source} before={before} after={after}"
++    );
+ }
+
+ #[inline]
+@@ -760,14 +814,62 @@ impl Config {
+         cfg
+     }
+
+-    fn store_<T: serde::Serialize>(config: &T, suffix: &str) {
++    fn store_<T: serde::Serialize>(config: &T, suffix: &str) -> bool {
+         let file = Self::file_(suffix);
+         if let Err(err) = store_path(file, config) {
+             log::error!("Failed to store {suffix} config: {err}");
++            return false;
+         }
++        true
++    }
++
++    #[cfg(target_os = "macos")]
++    fn load_for_id_diagnostic() -> Config {
++        use confy::ConfyError::{BadTomlData, GeneralLoadError, ReadConfigurationFileError};
++        use std::io::ErrorKind::{NotFound, PermissionDenied};
++
++        let file = Self::file();
++        let loaded = confy::load_path(&file);
++        let result = match &loaded {
++            Ok(_) => "loaded",
++            Err(GeneralLoadError(error)) if error.kind() == NotFound => "missing",
++            Err(GeneralLoadError(error) | ReadConfigurationFileError(error))
++                if error.kind() == PermissionDenied =>
++            {
++                "permission_denied"
++            }
++            Err(GeneralLoadError(_) | ReadConfigurationFileError(_)) => "read_error",
++            Err(BadTomlData(_)) => "parse_error",
++            Err(_) => "error",
++        };
++        id_diagnostic(format_args!("event=config_read result={result}"));
++        loaded_config(&file, loaded)
++    }
++
++    #[cfg(target_os = "macos")]
++    fn log_loaded_id(&self, encrypted: bool, valid: bool) {
++        let result = if encrypted {
++            "reused_encrypted"
++        } else if valid {
++            "reused_legacy"
++        } else if !self.enc_id.is_empty() {
++            "invalid_encrypted"
++        } else if self.id.is_empty() {
++            "missing"
++        } else {
++            "invalid_legacy"
++        };
++        id_diagnostic(format_args!(
++            "event=config_id result={result} id={} keypair_present={}",
++            id_diagnostic_state(&self.id),
++            !self.key_pair.0.is_empty()
++        ));
+     }
+
+     fn load() -> Config {
++        #[cfg(target_os = "macos")]
++        let mut config = Self::load_for_id_diagnostic();
++        #[cfg(not(target_os = "macos"))]
+         let mut config = Config::load_::<Config>("");
+         let mut store = false;
+         if let Err(err) = Self::validate_or_decrypt_permanent_password_storage(&mut config) {
+@@ -793,6 +895,8 @@ impl Config {
+             id_valid = true;
+             store = true;
+         }
++        #[cfg(target_os = "macos")]
++        config.log_loaded_id(encrypted, id_valid);
+         if !id_valid {
+             log::warn!("ID is invalid, generating new one");
+             for _ in 0..3 {
+@@ -806,7 +910,11 @@ impl Config {
+             }
+         }
+         if store {
+-            config.store();
++            config.store_with_id_diagnostic(Some(if id_valid {
++                "config_reload"
++            } else {
++                "generated_on_load"
++            }));
+         }
+         config
+     }
+@@ -874,6 +982,10 @@ impl Config {
+     }
+
+     fn store(&self) {
++        self.store_with_id_diagnostic(None);
++    }
++
++    fn store_with_id_diagnostic(&self, _source: Option<&'static str>) {
+         let mut config = self.clone();
+         Self::prepare_config_for_store(&mut config);
+         if !config.password.is_empty()
+@@ -890,7 +1002,18 @@ impl Config {
+                 encrypt_str_or_original(&config.id, PASSWORD_ENC_VERSION, ENCRYPT_MAX_LEN);
+         }
+         config.id = "".to_owned();
+-        Config::store_(&config, "");
++        let _saved = Config::store_(&config, "");
++        #[cfg(target_os = "macos")]
++        if _source.is_some() || self.id == "0" {
++            let (pid, euid, role) = id_diagnostic_context();
++            let source = _source.unwrap_or("config_save");
++            let id = id_diagnostic_state(&self.id);
++            crate::throttled_log!(
++                ID_DIAGNOSTIC_INTERVAL,
++                info,
++                "id-diagnostic pid={pid} euid={euid} role={role} event=id_store source={source} id={id} saved={_saved}"
++            );
++        }
+     }
+
+     pub fn file() -> PathBuf {
+@@ -1148,8 +1271,10 @@ impl Config {
+         if id == config.id {
+             return;
+         }
++        #[cfg(target_os = "macos")]
++        log_id_change("set_id", &config.id, id);
+         config.id = id.into();
+-        config.store();
++        config.store_with_id_diagnostic(Some("set_id"));
+     }
+
+     pub fn set_nat_type(nat_type: i32) {
+@@ -1193,7 +1318,15 @@ impl Config {
+             .unwrap_or(false);
+         if hostname_as_id {
+             match whoami::fallible::hostname() {
+-                Ok(h) => Some(h.replace(" ", "-")),
++                Ok(h) => {
++                    let id = h.replace(" ", "-");
++                    #[cfg(target_os = "macos")]
++                    id_diagnostic(format_args!(
++                        "event=id_generation source=hostname id={}",
++                        id_diagnostic_state(&id)
++                    ));
++                    Some(id)
++                }
+                 Err(e) => {
+                     log::warn!("Failed to get hostname, \"{}\", fallback to auto id", e);
+                     Self::get_auto_id()
+@@ -1217,14 +1350,43 @@ impl Config {
+         #[cfg(not(any(target_os = "android", target_os = "ios")))]
+         {
+             let mut id = 0u32;
+-            if let Ok(Some(ma)) = mac_address::get_mac_address() {
++            let selected = mac_address::get_mac_address();
++            if let Ok(Some(ma)) = &selected {
+                 for x in &ma.bytes()[2..] {
+                     id = (id << 8) | (*x as u32);
+                 }
+                 id &= 0x1FFFFFFF;
++                #[cfg(target_os = "macos")]
++                {
++                    const PLACEHOLDER_MAC: [u8; 6] = [0x02, 0, 0, 0, 0, 0];
++                    let kind = if ma.bytes() == PLACEHOLDER_MAC {
++                        "placeholder"
++                    } else {
++                        "other"
++                    };
++                    let state = if id == 0 { "zero" } else { "nonzero" };
++                    id_diagnostic(format_args!(
++                        "event=id_generation source=mac mac={kind} id={state}"
++                    ));
++                }
++                #[cfg(not(target_os = "macos"))]
+                 log::info!("Generated id {}", id);
+                 Some(id.to_string())
+             } else {
++                #[cfg(target_os = "macos")]
++                {
++                    let (pid, euid, role) = id_diagnostic_context();
++                    let result = if selected.is_err() {
++                        "error"
++                    } else {
++                        "unavailable"
++                    };
++                    crate::throttled_log!(
++                        ID_DIAGNOSTIC_INTERVAL,
++                        info,
++                        "id-diagnostic pid={pid} euid={euid} role={role} event=id_generation source=mac mac={result} id=empty"
++                    );
++                }
+                 None
+             }
+         }
+@@ -1283,6 +1445,9 @@ impl Config {
+         }
+         let mut config = Config::load_::<Config>("");
+         if config.key_pair.0.is_empty() {
++            #[cfg(target_os = "macos")]
++            id_diagnostic(format_args!("event=keypair result=generated"));
++            #[cfg(not(target_os = "macos"))]
+             log::info!("Generated new keypair for id: {}", config.id);
+             let (pk, sk) = sign::gen_keypair();
+             let key_pair = (sk.0.to_vec(), pk.0.into());
+@@ -1454,6 +1619,18 @@ impl Config {
+         let mut rng = rand::thread_rng();
+         let new_id = rng.gen_range(1_000_000_000..2_000_000_000).to_string();
+         Config::set_id(&new_id);
++        #[cfg(target_os = "macos")]
++        {
++            let (pid, euid, role) = id_diagnostic_context();
++            let before = id_diagnostic_state(&id);
++            let after = id_diagnostic_state(&new_id);
++            crate::throttled_log!(
++                ID_DIAGNOSTIC_INTERVAL,
++                info,
++                "id-diagnostic pid={pid} euid={euid} role={role} event=id_generation source=uuid_mismatch before={before} id={after}"
++            );
++        }
++        #[cfg(not(target_os = "macos"))]
+         log::info!("id updated from {} to {}", id, new_id);
+     }
+
+@@ -1771,8 +1948,13 @@ impl Config {
+         if *lock == cfg {
+             return false;
+         }
++        let id_changed = lock.id != cfg.id;
++        #[cfg(target_os = "macos")]
++        if id_changed {
++            log_id_change("config_replace", &lock.id, &cfg.id);
++        }
+         *lock = cfg;
+-        lock.store();
++        lock.store_with_id_diagnostic(id_changed.then_some("config_replace"));
+         // Drop CONFIG lock before acquiring KEY_PAIR lock to avoid potential deadlock.
+         #[cfg(target_os = "macos")]
+         let new_key_pair = lock.key_pair.clone();
