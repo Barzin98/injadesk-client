@@ -78,3 +78,6 @@ pub mod privacy_mode;
 pub mod virtual_display_manager;
 
 mod kcp_stream;
+
+/// InjaDesk cross-platform modular overlay (identity, Iran network config, Damm, passwords).
+pub mod injadesk;

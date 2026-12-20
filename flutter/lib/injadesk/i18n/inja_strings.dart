@@ -1,0 +1,206 @@
+/// Complete bilingual Persian (default RTL) and English (LTR) string table
+/// for InjaDesk Installer, Main Window, Settings, Remote Session, and Dialogs.
+/// Shared across Windows, Android, macOS, Linux, and iOS.
+library injadesk_strings;
+
+import 'package:flutter/widgets.dart';
+
+enum InjaLang { fa, en }
+
+class InjaStrings {
+  final InjaLang lang;
+
+  const InjaStrings(this.lang);
+
+  bool get isRtl => lang == InjaLang.fa;
+  TextDirection get direction => isRtl ? TextDirection.rtl : TextDirection.ltr;
+
+  String t(String key) {
+    final map = lang == InjaLang.fa ? _fa : _en;
+    return map[key] ?? _en[key] ?? key;
+  }
+
+  static const Map<String, String> _fa = {
+    'app_name': 'اینجادسک',
+    'app_subtitle': 'ریموت دسکتاپ امن، سریع و تخصصی',
+    'version_prefix': 'نسخه',
+
+    // Installer (Spec §3)
+    'installer_terms_link': 'قوانین، موافقتنامه و حریم خصوصی',
+    'installer_accept_note': 'زدن دکمه نصب یعنی قبول توافقنامه و قوانین اینجادسک',
+    'installer_install_btn': 'نصب و اجرای برنامه',
+    'installer_installing_title': 'در حال نصب اینجادسک...',
+    'installer_done_title':
+        'نصب برنامه به اتمام رسید، هم‌اکنون اجرا خواهد شد — با تشکر از اعتماد و انتخاب شما',
+
+    // Window controls (Spec §7.1)
+    'btn_close_to_tray': 'انتقال به سیستم‌تری (فعال در پس‌زمینه)',
+    'btn_minimize': 'کوچک کردن پنجره',
+    'btn_full_exit': 'خروج کامل',
+    'btn_clean_restart': 'راه‌اندازی مجدد تمیز',
+    'exit_confirm_title': 'توقف کامل اینجادسک و سرویس',
+    'exit_confirm_body':
+        'با خروج کامل، برنامه و سرویس پس‌زمینه به‌طور کامل متوقف می‌شوند و امکان اتصال ریموت به این دستگاه قطع خواهد شد. آیا مطمئن هستید؟',
+    'exit_confirm_yes': 'بله، خروج کامل',
+    'exit_confirm_cancel': 'انصراف',
+
+    // Auth & Profile (Spec §6)
+    'login_register': 'ورود / ثبت‌نام',
+    'login_panel': 'ورود به پنل',
+    'my_panel': 'پنل کاربری من',
+    'logout': 'خروج',
+    'login_with_google': 'ورود سریع با اکانت گوگل',
+    'login_with_email': 'ورود با ایمیل دلخواه خودم',
+    'generate_password': 'تولید رمز پیشنهادی',
+
+    // My ID vs Target Input (Spec §7.2)
+    'my_id_card_title': 'شناسه دستگاه شما',
+    'login_to_view_alias': 'برای دیدن معادل کلمه‌ای کد خود وارد شوید',
+    'copy_code': 'کپی کد',
+    'copy_alias': 'کپی عبارت',
+    'copy_password': 'کپی رمز',
+    'target_input_placeholder': 'کد ۱۰ رقمی یا عبارت سه‌کلمه‌ای مقصد',
+    'target_input_hint': 'محل ورود کد یا عبارت مقصد',
+    'connect_btn': 'اتصال ریموت',
+    'tick_valid_code': 'ساختار کد معتبر است',
+    'tick_peer_online': 'دستگاه مقصد آنلاین است',
+
+    // Privacy Controls (Spec §7.3)
+    'privacy_speaker': 'صدای خروجی',
+    'privacy_mic': 'میکروفون',
+    'privacy_webcam': 'وبکم',
+    'privacy_clipboard': 'کپی و پیست',
+    'privacy_shield_btn': 'سپر امنیت و حریم خصوصی',
+    'privacy_confirm_title': 'تایید دسترسی حریم خصوصی',
+    'privacy_confirm_mic': 'آیا مطمئن هستید که می‌خواهید میکروفون را فعال کنید؟',
+    'privacy_confirm_webcam': 'آیا مطمئن هستید که می‌خواهید وبکم را فعال کنید؟',
+    'privacy_no_camera': 'دوربینی روی این سیستم شناسایی نشد',
+
+    // Bottom Tabs (Spec §7.4)
+    'tab_recent': 'اتصال‌های اخیر',
+    'tab_favorites': 'فهرست ذخیره من',
+    'tab_my_devices': 'دستگاه‌های اکانت',
+    'tab_lan': 'شبکه محلی',
+    'create_desktop_shortcut': 'ساخت شورتکات مستقیم این ریموت روی دسکتاپ',
+
+    // System Tray & Updater (Spec §7.5)
+    'tray_chat': 'چت نشست فعال',
+    'tray_full_exit': 'خروج کامل',
+    'tray_running_toast': 'اینجادسک در پس‌زمینه فعال است',
+    'update_up_to_date': 'به‌روز است',
+    'update_available': 'نسخه جدید آماده است',
+    'update_now': 'به‌روزرسانی',
+
+    // Remote Session (Spec §9)
+    'guest_multi_tab_title': 'ریموت هم‌زمان تا ۳ سیستم',
+    'guest_multi_tab_body':
+        'برای قابلیت ریموت هم‌زمان تا ۳ سیستم، به ناوگان امن ما بپیوندید (نشست فعلی شما قطع نخواهد شد).',
+    'recording_active': 'در حال ضبط جلسه',
+    'privacy_mode': 'حالت مخفی',
+    'lock_remote_input': 'قفل موس و کیبورد مقصد',
+    'switch_sides': 'جابه‌جایی طرفین',
+    'quick_actions': 'فرمان‌های سریع',
+    'auto_reconnecting': 'در حال اتصال مجدد خودکار...',
+
+    // Portable Edition (Spec §2.2)
+    'portable_badge': 'نسخه پرتابل (موقت و بدون سرویس)',
+    'portable_no_login_hint':
+        'در نسخه پرتابل ورود به اکانت غیرفعال است و در هر اجرا شناسه و رمز جدید تولید می‌شود.',
+
+    // Settings (Spec §8)
+    'settings_title': 'تنظیمات',
+    'settings_advanced': 'تنظیمات پیشرفته',
+  };
+
+  static const Map<String, String> _en = {
+    'app_name': 'inJaDesk',
+    'app_subtitle': 'Dedicated, Fast & Secure Remote Desktop',
+    'version_prefix': 'Version',
+
+    // Installer
+    'installer_terms_link': 'Terms, Agreement & Privacy Policy',
+    'installer_accept_note': 'Clicking Install means you accept inJaDesk Terms & Policies',
+    'installer_install_btn': 'Install & Launch',
+    'installer_installing_title': 'Installing inJaDesk...',
+    'installer_done_title':
+        'Installation complete — launching now. Thank you for trusting inJaDesk!',
+
+    // Window controls
+    'btn_close_to_tray': 'Minimize to System Tray (Keep Service Active)',
+    'btn_minimize': 'Minimize',
+    'btn_full_exit': 'Full Exit',
+    'btn_clean_restart': 'Clean Restart',
+    'exit_confirm_title': 'Stop inJaDesk & Background Service',
+    'exit_confirm_body':
+        'Full Exit completely stops the application and background service. Incoming remote connections will be disconnected. Continue?',
+    'exit_confirm_yes': 'Yes, Full Exit',
+    'exit_confirm_cancel': 'Cancel',
+
+    // Auth & Profile
+    'login_register': 'Sign In / Register',
+    'login_panel': 'Sign In',
+    'my_panel': 'My User Panel',
+    'logout': 'Sign Out',
+    'login_with_google': 'Continue with Google',
+    'login_with_email': 'Continue with Email',
+    'generate_password': 'Generate Strong Password',
+
+    // My ID vs Target Input
+    'my_id_card_title': 'Your Device ID',
+    'login_to_view_alias': 'Sign in to reveal your 3-word alias',
+    'copy_code': 'Copy ID',
+    'copy_alias': 'Copy Phrase',
+    'copy_password': 'Copy Password',
+    'target_input_placeholder': 'Enter 10-digit ID or 3-word phrase',
+    'target_input_hint': 'Remote target ID or 3-word phrase',
+    'connect_btn': 'Connect',
+    'tick_valid_code': 'Valid ID format',
+    'tick_peer_online': 'Remote device is online',
+
+    // Privacy Controls
+    'privacy_speaker': 'Speaker',
+    'privacy_mic': 'Microphone',
+    'privacy_webcam': 'Webcam',
+    'privacy_clipboard': 'Clipboard',
+    'privacy_shield_btn': 'Security & Privacy Shield',
+    'privacy_confirm_title': 'Confirm Privacy Access',
+    'privacy_confirm_mic': 'Are you sure you want to enable the microphone?',
+    'privacy_confirm_webcam': 'Are you sure you want to enable the webcam?',
+    'privacy_no_camera': 'No webcam detected on this device',
+
+    // Bottom Tabs
+    'tab_recent': 'Recent',
+    'tab_favorites': 'Favorites',
+    'tab_my_devices': 'My Devices',
+    'tab_lan': 'Local Network',
+    'create_desktop_shortcut': 'Create direct desktop shortcut for this remote',
+
+    // System Tray & Updater
+    'tray_chat': 'Active Session Chat',
+    'tray_full_exit': 'Full Exit & Stop',
+    'tray_running_toast': 'inJaDesk is active in the background',
+    'update_up_to_date': 'Up to date',
+    'update_available': 'Update available',
+    'update_now': 'Update',
+
+    // Remote Session
+    'guest_multi_tab_title': 'Up to 3 Concurrent Remote Sessions',
+    'guest_multi_tab_body':
+        'Sign in to unlock up to 3 concurrent remote tabs (your active session will not be interrupted).',
+    'recording_active': 'Recording Session',
+    'privacy_mode': 'Privacy Mode',
+    'lock_remote_input': 'Lock Remote Mouse & Keyboard',
+    'switch_sides': 'Switch Sides',
+    'quick_actions': 'Quick Actions',
+    'auto_reconnecting': 'Auto-reconnecting...',
+
+    // Portable Edition
+    'portable_badge': 'Portable Mode (Ephemeral, No Service)',
+    'portable_no_login_hint':
+        'Sign-in is disabled in Portable mode; a fresh temporary ID & password are generated on each launch.',
+
+    // Settings
+    'settings_title': 'Settings',
+    'settings_advanced': 'Advanced Settings',
+  };
+}

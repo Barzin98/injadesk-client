@@ -1,0 +1,271 @@
+name: InjaDesk Windows x64 Build (Setup + Portable)
+
+on:
+  workflow_dispatch:
+    inputs:
+      display_version:
+        description: "User-facing Display Version (e.g. 1, 1.1, 2)"
+        required: true
+        default: "1"
+      pe_version:
+        description: "4-part Windows PE FileVersion (e.g. 1.0.0.0)"
+        required: true
+        default: "1.0.0.0"
+      build_portable:
+        description: "Also build no-install Portable edition (InjaDesk-Portable.exe)"
+        type: boolean
+        default: true
+      publish_release:
+        description: "Create/update GitHub Release with SHA256SUMS"
+        type: boolean
+        default: false
+  push:
+    branches:
+      - injadesk-main
+    paths:
+      - "src/injadesk/**"
+      - "flutter/lib/injadesk/**"
+      - "flutter/test/**"
+      - ".github/workflows/injadesk-windows.yml"
+
+concurrency:
+  group: injadesk-win-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_VERSION: "1.75"
+  LLVM_VERSION: "15.0.6"
+  FLUTTER_VERSION: "3.24.5"
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+  INJADESK_DISPLAY_VERSION: ${{ inputs.display_version || '1' }}
+  INJADESK_PE_VERSION: ${{ inputs.pe_version || '1.0.0.0' }}
+
+jobs:
+  foundation-tests:
+    name: Fast Foundation & Asset Verification (Ubuntu)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout injadesk-main with submodules
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          submodules: recursive
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+
+      - name: Run Flutter foundation unit tests
+        working-directory: flutter
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter test test/injadesk_foundation_test.dart
+
+      - name: Verify brand assets and secrets presence
+        env:
+          INJADESK_ID_SERVER: ${{ secrets.INJADESK_ID_SERVER }}
+          INJADESK_RELAY_SERVER: ${{ secrets.INJADESK_RELAY_SERVER }}
+          INJADESK_API_SERVER: ${{ secrets.INJADESK_API_SERVER }}
+          INJADESK_RS_PUB_KEY: ${{ secrets.INJADESK_RS_PUB_KEY }}
+        run: |
+          test -s flutter/windows/runner/resources/app_icon.ico
+          test -s res/tray-icon-light.ico
+          test -s res/tray-icon-dark.ico
+          test -s res/shortcut-remote.ico
+          test -s flutter/assets/fonts/vazirmatn/Vazirmatn-Regular.ttf
+          test -n "$INJADESK_ID_SERVER"
+          test -n "$INJADESK_RELAY_SERVER"
+          test -n "$INJADESK_API_SERVER"
+          test -n "$INJADESK_RS_PUB_KEY"
+          echo "INJADESK_CI_PREFLIGHT_OK"
+
+  generate-bridge:
+    if: github.event_name == 'workflow_dispatch'
+    needs: [foundation-tests]
+    uses: ./.github/workflows/bridge.yml
+    with:
+      use-cache: true
+
+  build-topmost-helper:
+    if: github.event_name == 'workflow_dispatch'
+    needs: [foundation-tests]
+    uses: ./.github/workflows/third-party-RustDeskTempTopMostWindow.yml
+    with:
+      upload-artifact: true
+      target: windows-2022
+      configuration: Release
+      platform: x64
+      target_version: Windows10
+
+  build-windows-x64:
+    if: github.event_name == 'workflow_dispatch'
+    name: Build InjaDesk Windows x64 (${{ matrix.edition }})
+    needs: [generate-bridge, build-topmost-helper]
+    runs-on: windows-2022
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - edition: setup
+            portable_flag: "0"
+            extra_features: ""
+            artifact_name: "InjaDesk-Setup-v${{ inputs.display_version || '1' }}-x64.exe"
+          - edition: portable
+            portable_flag: "1"
+            extra_features: "injadesk_portable"
+            artifact_name: "InjaDesk-Portable-v${{ inputs.display_version || '1' }}-x64.exe"
+    steps:
+      - name: Skip portable if disabled
+        if: matrix.edition == 'portable' && inputs.build_portable == false
+        run: echo "SKIP_EDITION=1" >> "$env:GITHUB_ENV"
+
+      - name: Checkout source code
+        if: env.SKIP_EDITION != '1'
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Restore bridge files
+        if: env.SKIP_EDITION != '1'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bridge-artifact
+          path: ./
+
+      - name: Install LLVM and Clang
+        if: env.SKIP_EDITION != '1'
+        uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2.0.9
+        with:
+          version: ${{ env.LLVM_VERSION }}
+
+      - name: Install Flutter
+        if: env.SKIP_EDITION != '1'
+        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          architecture: x64
+
+      - name: Replace engine with custom Windows x64 Flutter engine
+        if: env.SKIP_EDITION != '1'
+        run: |
+          flutter precache --windows
+          Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip
+          if ((Get-FileHash windows-x64-release.zip -Algorithm SHA256).Hash -ne 'ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e') { throw 'windows-x64-release.zip: SHA-256 mismatch' }
+          Expand-Archive -Path windows-x64-release.zip -DestinationPath windows-x64-release
+          mv -Force windows-x64-release/* C:/hostedtoolcache/windows/flutter/stable-${{ env.FLUTTER_VERSION }}-x64/bin/cache/artifacts/engine/windows-x64-release/
+
+      - name: Patch Flutter 3.24.5 dropdown filter
+        if: env.SKIP_EDITION != '1'
+        shell: bash
+        run: |
+          cp .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff $(dirname $(dirname $(which flutter)))
+          cd $(dirname $(dirname $(which flutter)))
+          git apply flutter_3.24.4_dropdown_menu_enableFilter.diff
+
+      - name: Get Flutter packages
+        if: env.SKIP_EDITION != '1'
+        working-directory: flutter
+        run: flutter pub get --enforce-lockfile
+
+      - name: Install Rust toolchain
+        if: env.SKIP_EDITION != '1'
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: x86_64-pc-windows-msvc
+
+      - name: Setup vcpkg
+        if: env.SKIP_EDITION != '1'
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+
+      - name: Restore vcpkg binary cache
+        if: env.SKIP_EDITION != '1'
+        id: vcpkg-cache
+        uses: ./.github/actions/vcpkg-cache-restore
+        with:
+          name: x86_64-pc-windows-msvc
+
+      - name: Install vcpkg dependencies
+        if: env.SKIP_EDITION != '1'
+        shell: bash
+        env:
+          VCPKG_BINARY_SOURCES: ${{ steps.vcpkg-cache.outputs.binary-sources || 'clear' }}
+          VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
+        run: |
+          $VCPKG_ROOT/vcpkg install --triplet x64-windows-static --x-install-root="$VCPKG_ROOT/installed"
+
+      - name: Build inJaDesk Windows x64 (${{ matrix.edition }})
+        if: env.SKIP_EDITION != '1'
+        env:
+          INJADESK_ID_SERVER: ${{ secrets.INJADESK_ID_SERVER }}
+          INJADESK_ID_SERVER_BACKUP: ${{ secrets.INJADESK_ID_SERVER_BACKUP }}
+          INJADESK_RELAY_SERVER: ${{ secrets.INJADESK_RELAY_SERVER }}
+          INJADESK_RELAY_SERVER_BACKUP: ${{ secrets.INJADESK_RELAY_SERVER_BACKUP }}
+          INJADESK_API_SERVER: ${{ secrets.INJADESK_API_SERVER }}
+          INJADESK_RS_PUB_KEY: ${{ secrets.INJADESK_RS_PUB_KEY }}
+          INJADESK_PORTABLE: ${{ matrix.portable_flag }}
+        run: |
+          python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
+          mv ./flutter/build/windows/x64/runner/Release ./inJaDesk
+
+          # Virtual display driver for Privacy Mode (Spec §9.2)
+          Invoke-WebRequest -Uri https://github.com/rustdesk-org/rdev/releases/download/usbmmidd_v2/usbmmidd_v2.zip -OutFile usbmmidd_v2.zip
+          if ((Get-FileHash usbmmidd_v2.zip -Algorithm SHA256).Hash -ne '629b51e9944762bae73948171c65d09a79595cf4c771a82ebc003fbba5b24f51') { throw 'usbmmidd_v2.zip: SHA-256 mismatch' }
+          Expand-Archive usbmmidd_v2.zip -DestinationPath .
+          Remove-Item -Path usbmmidd_v2\Win32 -Recurse
+          Remove-Item -Path "usbmmidd_v2\deviceinstaller64.exe", "usbmmidd_v2\deviceinstaller.exe", "usbmmidd_v2\usbmmidd.bat"
+          mv -Force .\usbmmidd_v2 ./inJaDesk
+
+      - name: Run Rust unit tests for InjaDesk overlay
+        if: env.SKIP_EDITION != '1' && matrix.edition == 'setup'
+        shell: bash
+        run: |
+          FEATURES=$(python3 ./build.py --portable --flutter --skip-portable-pack --hwcodec --vram --print-features)
+          cargo test --release --lib --features "$FEATURES" injadesk::
+
+      - name: Copy compiled Runner.res for self-extractor metadata
+        if: env.SKIP_EDITION != '1'
+        shell: bash
+        run: |
+          runner_res=$(find . -name "Runner.res" | head -n 1)
+          if [ -n "$runner_res" ]; then
+            cp "$runner_res" ./libs/portable/Runner.res
+          fi
+
+      - name: Bundle topmost helper
+        if: env.SKIP_EDITION != '1'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: topmostwindow-artifacts-x64
+          path: "./inJaDesk"
+
+      - name: Package self-extracting Windows executable
+        if: env.SKIP_EDITION != '1'
+        shell: bash
+        run: |
+          sed -i '/dpiAware/d' res/manifest.xml
+          pushd ./libs/portable
+          pip3 install -r requirements.txt
+          python3 ./generate.py -f ../../inJaDesk/ -o . -e ../../inJaDesk/inJaDesk.exe
+          popd
+          mkdir -p ./dist
+          mv ./target/release/rustdesk-portable-packer.exe "./dist/${{ matrix.artifact_name }}"
+          (cd ./dist && sha256sum "${{ matrix.artifact_name }}" > "${{ matrix.artifact_name }}.sha256")
+          ls -lh ./dist/
+
+      - name: Upload Windows artifact
+        if: env.SKIP_EDITION != '1'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: injadesk-windows-${{ matrix.edition }}
+          path: ./dist/

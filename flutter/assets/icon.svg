@@ -1,1 +1,47 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xml:space="preserve" viewBox="66.993 897.484 26 26"><linearGradient id="a" x1=".148" x2=".845" y1=".851" y2=".154" gradientTransform="matrix(26.301 0 0 26.331 90.674 911.757)" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#0071ff"/><stop offset="1" stop-color="#00bfe1"/></linearGradient><defs><linearGradient xlink:href="#a" id="b" x1=".148" x2=".845" y1=".851" y2=".154" gradientTransform="matrix(26.00048 0 0 25.99935 66.993 897.485)" gradientUnits="userSpaceOnUse"/></defs><path fill="url(#b)" d="m89.318 903.552-2.135 2.122c-.376.337-.558.879-.347 1.337 1.422 2.976.882 6.524-1.452 8.856-2.335 2.331-5.887 2.87-8.866 1.449-.439-.197-.954-.03-1.292.312l-2.17 2.167a1.154 1.154 0 0 0 .208 1.81 13.005 13.005 0 0 0 15.91-1.912 12.97 12.97 0 0 0 1.956-15.887 1.154 1.154 0 0 0-1.812-.254zm-18.467-2.305a12.969 12.969 0 0 0-2.02 15.885 1.154 1.154 0 0 0 1.812.254l2.124-2.11c.385-.336.572-.884.359-1.348-1.423-2.976-.884-6.524 1.451-8.856 2.334-2.332 5.887-2.871 8.866-1.45.434.194.942.033 1.281-.3l2.182-2.18a1.152 1.152 0 0 0-.208-1.81 13.009 13.009 0 0 0-15.893 1.973z"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <style>
+    .d-body { fill: #0D121F; }
+    .d-top { fill: #7E3AF2; }
+    .i-stem { fill: #00B4D8; }
+    .i-ring { stroke: #00B4D8; }
+    .i-dot { fill: #7E3AF2; }
+    .arrow-arc { stroke: url(#id-grad-light); }
+    .arrow-head { fill: #7E3AF2; }
+    @media (prefers-color-scheme: dark) {
+      .d-body { fill: #F8FAFC; }
+      .d-top { fill: #9D6BFF; }
+      .i-stem { fill: #22D3EE; }
+      .i-ring { stroke: #22D3EE; }
+      .i-dot { fill: #9D6BFF; }
+      .arrow-arc { stroke: url(#id-grad-dark); }
+      .arrow-head { fill: #9D6BFF; }
+    }
+  </style>
+  <defs>
+    <linearGradient id="id-grad-light" x1="12" y1="14" x2="46" y2="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00B4D8" />
+      <stop offset="50%" stop-color="#3B5BDB" />
+      <stop offset="100%" stop-color="#7E3AF2" />
+    </linearGradient>
+    <linearGradient id="id-grad-dark" x1="12" y1="14" x2="46" y2="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE" />
+      <stop offset="50%" stop-color="#5C7CFA" />
+      <stop offset="100%" stop-color="#9D6BFF" />
+    </linearGradient>
+    <clipPath id="d-upper-clip">
+      <path d="M21 10H60V34C50 42 40 44 34 39L21 26Z" />
+    </clipPath>
+  </defs>
+  <!-- Cyan i stem -->
+  <rect class="i-stem" x="9" y="27" width="8.8" height="27" rx="4.4" />
+  <!-- Cyan outer ring + purple dot -->
+  <circle class="i-ring" cx="13.4" cy="15.4" r="6.8" stroke-width="2.6" />
+  <circle class="i-dot" cx="13.4" cy="15.4" r="3.6" />
+  <!-- D body (dark navy in light mode, crisp white in dark mode) -->
+  <path class="d-body" fill-rule="evenodd" clip-rule="evenodd" d="M24.2 14.5H37.2C49.5 14.5 56 21.8 56 34C56 46.2 49.5 53.5 37.2 53.5H24.2C22.8 53.5 21.8 52.5 21.8 51.1V16.9C21.8 15.5 22.8 14.5 24.2 14.5ZM31 23.2V44.8H37C43.4 44.8 46.7 40.9 46.7 34C46.7 27.1 43.4 23.2 37 23.2H31Z" />
+  <!-- Purple upper arc highlight of D matching official logo -->
+  <path class="d-top" clip-path="url(#d-upper-clip)" fill-rule="evenodd" clip-rule="evenodd" d="M24.2 14.5H37.2C49.5 14.5 56 21.8 56 34C56 46.2 49.5 53.5 37.2 53.5H24.2C22.8 53.5 21.8 52.5 21.8 51.1V16.9C21.8 15.5 22.8 14.5 24.2 14.5ZM31 23.2V44.8H37C43.4 44.8 46.7 40.9 46.7 34C46.7 27.1 43.4 23.2 37 23.2H31Z" />
+  <!-- Sweeping arrow from i-dot into D counter -->
+  <path class="arrow-arc" d="M16.2 18.8C22 25.8 30.2 31.2 40.2 33.4" stroke-width="4" stroke-linecap="round" />
+  <path class="arrow-head" d="M37.4 26.8L45.4 33.8L36.2 39.2L37.4 26.8Z" />
+</svg>
