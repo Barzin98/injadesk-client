@@ -222,13 +222,15 @@ pub extern "system" fn privacy_mode_hook_keyboard(
                     let cltr_down = (GetKeyState(VK_CONTROL) as u16) & (0x8000 as u16) > 0;
                     let key = LOBYTE((*ks).vkCode as _);
                     if cltr_down && (key == 'p' as u8 || key == 'P' as u8) {
-                        // Ctrl + P is pressed, turn off privacy mode
+                        // Ctrl + P is pressed, turn off privacy mode and lock Windows immediately
+                        // so onlookers cannot view the remote operator's open windows (Spec §9.2).
                         if let Some(Err(e)) = super::turn_off_privacy(
                             super::INVALID_PRIVACY_MODE_CONN_ID,
                             Some(super::PrivacyModeState::OffByPeer),
                         ) {
                             log::error!("Failed to off_privacy {}", e);
                         }
+                        crate::platform::windows::lock_screen();
                     }
                 }
                 WM_KEYUP => {

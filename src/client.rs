@@ -2071,35 +2071,46 @@ impl ClientClipboardHandler {
     }
 
     fn check_clipboard(&mut self, check_text: bool) {
-        if CLIPBOARD_STATE.lock().unwrap().running {
-            #[cfg(feature = "unix-file-copy-paste")]
-            if self.is_file_required() {
-                if let Some(urls) = check_clipboard_files(&mut self.ctx, ClipboardSide::Client, false) {
-                    if !urls.is_empty() {
-                        #[cfg(target_os = "macos")]
-                        if crate::clipboard::is_file_url_set_by_rustdesk(&urls) {
-                            return;
-                        }
-                        match clipboard::platform::unix::serv_files::sync_files(&urls) {
-                            Ok(()) => {
-                                let msg = crate::clipboard_file::clip_2_msg(
-                                    unix_file_clip::get_format_list(),
-                                );
-                                self.send_msg(msg, true);
-                            }
-                            Err(e) => {
-                                log::error!("Failed to sync clipboard files: {}", e);
-                            }
-                        }
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static WAS_RUNNING: AtomicBool = AtomicBool::new(false);
+
+        let running = CLIPBOARD_STATE.lock().unwrap().running;
+        if !running {
+            WAS_RUNNING.store(false, Ordering::SeqCst);
+            return;
+        }
+        let force_initial = !WAS_RUNNING.swap(true, Ordering::SeqCst);
+
+        #[cfg(feature = "unix-file-copy-paste")]
+        if self.is_file_required() {
+            if let Some(urls) =
+                check_clipboard_files(&mut self.ctx, ClipboardSide::Client, force_initial)
+            {
+                if !urls.is_empty() {
+                    #[cfg(target_os = "macos")]
+                    if crate::clipboard::is_file_url_set_by_rustdesk(&urls) {
                         return;
                     }
+                    match clipboard::platform::unix::serv_files::sync_files(&urls) {
+                        Ok(()) => {
+                            let msg = crate::clipboard_file::clip_2_msg(
+                                unix_file_clip::get_format_list(),
+                            );
+                            self.send_msg(msg, true);
+                        }
+                        Err(e) => {
+                            log::error!("Failed to sync clipboard files: {}", e);
+                        }
+                    }
+                    return;
                 }
             }
+        }
 
-            if check_text && self.is_text_required() {
-                if let Some(msg) = check_clipboard(&mut self.ctx, ClipboardSide::Client, false) {
-                    self.send_msg(msg, false);
-                }
+        if check_text && self.is_text_required() {
+            if let Some(msg) = check_clipboard(&mut self.ctx, ClipboardSide::Client, force_initial)
+            {
+                self.send_msg(msg, false);
             }
         }
     }

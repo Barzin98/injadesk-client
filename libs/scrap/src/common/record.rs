@@ -51,29 +51,39 @@ pub struct RecorderContext2 {
     pub format: CodecFormat,
 }
 
+static INJADESK_RECORDER_PAUSED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Pauses or resumes active session recording without splitting the output file (Spec §9.2).
+pub fn set_injadesk_recorder_paused(paused: bool) {
+    INJADESK_RECORDER_PAUSED.store(paused, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[inline]
+pub fn is_injadesk_recorder_paused() -> bool {
+    INJADESK_RECORDER_PAUSED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 impl RecorderContext2 {
     pub fn set_filename(&mut self, ctx: &RecorderContext) -> ResultType<()> {
         if !PathBuf::from(&ctx.dir).exists() {
             std::fs::create_dir_all(&ctx.dir)?;
         }
-        let file = if ctx.server { "incoming" } else { "outgoing" }.to_string()
-            + "_"
-            + &sanitize_filename_component(&ctx.id)
-            + &chrono::Local::now().format("_%Y%m%d%H%M%S%3f_").to_string()
-            + &format!(
-                "{}{}_",
-                if ctx.camera { "camera" } else { "display" },
-                ctx.display_idx
-            )
-            + &self.format.to_string().to_lowercase()
-            + if self.format == CodecFormat::VP9
-                || self.format == CodecFormat::VP8
-                || self.format == CodecFormat::AV1
-            {
-                ".webm"
-            } else {
-                ".mp4"
-            };
+        let ext = if self.format == CodecFormat::VP9
+            || self.format == CodecFormat::VP8
+            || self.format == CodecFormat::AV1
+        {
+            ".webm"
+        } else {
+            ".mp4"
+        };
+        let stamp = chrono::Local::now().format("%Y-%m-%d %H-%M-%S").to_string();
+        let peer_tag = sanitize_filename_component(&ctx.id);
+        let file = if peer_tag.is_empty() {
+            format!("inJaDesk Recorder [{}]{}", stamp, ext)
+        } else {
+            format!("inJaDesk Recorder [{}] ({}){}", stamp, peer_tag, ext)
+        };
         self.filename = PathBuf::from(&ctx.dir)
             .join(file)
             .to_string_lossy()
@@ -197,6 +207,9 @@ impl Recorder {
         w: usize,
         h: usize,
     ) -> ResultType<()> {
+        if is_injadesk_recorder_paused() {
+            return Ok(());
+        }
         if self.check_failed {
             bail!("check failed");
         }

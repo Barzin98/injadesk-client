@@ -13,17 +13,21 @@ import 'package:flutter_hbb/injadesk/auth/inja_unified_auth_modal.dart';
 import 'package:flutter_hbb/injadesk/home/inja_main_window.dart';
 import 'package:flutter_hbb/injadesk/i18n/inja_strings.dart';
 import 'package:flutter_hbb/injadesk/services/inja_api_service.dart';
+import 'package:flutter_hbb/injadesk/session/inja_session_models.dart';
+import 'package:flutter_hbb/injadesk/session/inja_session_shell.dart';
 import 'package:flutter_hbb/injadesk/state/inja_app_controller.dart';
+import 'package:flutter_hbb/injadesk/telemetry/inja_crash_telemetry.dart';
 import 'package:flutter_hbb/injadesk/utils/damm.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher_string.dart';
 import 'package:window_manager/window_manager.dart';
 
-/// Production Desktop Host wiring [InjaMainWindow] to RustDesk FFI (`gFFI`/`bind`),
-/// Windows `window_manager`, DPAPI Auth Vault, Unified Login + Smart Merge,
-/// live `hbbs` online queries, Windows `.lnk` direct desktop shortcuts,
-/// one-time tray toast notifications, heartbeat factory-reset, and `api.injadesk.com`.
+/// Production Desktop Host wiring [InjaMainWindow] and single-window [InjaSessionShell]
+/// to RustDesk FFI (`gFFI`/`bind`), Windows `window_manager`, DPAPI Auth Vault,
+/// Unified Login + Smart Merge, live `hbbs` online queries, Windows `.lnk` direct
+/// desktop shortcuts, one-time tray toast, heartbeat factory-reset, Crash Telemetry,
+/// and `api.injadesk.com`.
 class InjaDesktopHost extends StatefulWidget {
   final Widget Function(
     BuildContext context,
@@ -47,6 +51,8 @@ class InjaDesktopHost extends StatefulWidget {
 
 class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
   late final InjaAppController _controller;
+  late final InjaSessionController _sessionController;
+  late final InjaCrashTelemetry _crashTelemetry;
   final InjaDpapiVault _vault = const InjaDpapiVault();
   Timer? _syncTimer;
   Timer? _heartbeatTimer;
@@ -108,6 +114,17 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
       onCleanRestart: _handleCleanRestart,
     );
 
+    _sessionController = InjaSessionController(
+      onAllSessionsClosed: _onReturnToHomeMode,
+    );
+    _crashTelemetry = InjaCrashTelemetry(
+      api: _controller.api,
+      enabled: _controller.settings.crashTelemetryEnabled,
+    );
+    _controller.addListener(() {
+      _crashTelemetry.enabled = _controller.settings.crashTelemetryEnabled;
+    });
+
     _bootstrapAsync();
     _syncTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       _syncFromRustModel();
@@ -122,6 +139,7 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
     _syncTimer?.cancel();
     _heartbeatTimer?.cancel();
     windowManager.removeListener(this);
+    _sessionController.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -464,34 +482,68 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
     );
   }
 
+  Future<void> _onReturnToHomeMode() async {
+    _controller.resetMediaPrivacyOnSessionEnd();
+    await windowManager.setFullScreen(false);
+    await windowManager.setMaximizable(false);
+    await windowManager.setResizable(false);
+    await windowManager.setSize(const Size(920, 620));
+    await windowManager.center();
+    if (mounted) setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: InjaMainWindow(
-        controller: _controller,
-        titleBarWrapper: (child) => DragToMoveArea(child: child),
-        onOpenLoginModal: () => _openUnifiedAuthModal(),
-        onOpenMyPanelSso: _handleOpenMyPanelSso,
-        onStartAutoUpdate: _handleStartAutoUpdate,
-        onPickDirectory: (current) => FilePicker.platform.getDirectoryPath(
-          initialDirectory: current,
-        ),
-        onOpenLegacyExpertSettings: () {
-          showDialog<void>(
-            context: context,
-            builder: (_) => Dialog(
-              child: SizedBox(
-                width: 820,
-                height: 540,
-                child: DesktopSettingPage(
-                  initialTabkey: SettingsTabKey.general,
-                ),
+    return AnimatedBuilder(
+      animation: Listenable.merge([_controller, _sessionController]),
+      builder: (context, _) {
+        if (_sessionController.hasActiveSessions) {
+          return Scaffold(
+            backgroundColor: Colors.transparent,
+            body: InjaSessionShell(
+              sessionController: _sessionController,
+              lang: _controller.lang,
+              isLoggedIn: _controller.isLoggedIn,
+              isPortable: _controller.isPortable,
+              titleBarWrapper: (child) => DragToMoveArea(child: child),
+              onRequestLoginNonDisruptive: () => _openUnifiedAuthModal(
+                contextualSubtitle: _controller.strings.t('guest_multi_tab_body'),
               ),
+              onToggleFullscreenOs: () async {
+                await windowManager.setFullScreen(_sessionController.isFullscreen);
+              },
             ),
           );
-        },
-      ),
+        }
+
+        return Scaffold(
+          backgroundColor: Colors.transparent,
+          body: InjaMainWindow(
+            controller: _controller,
+            titleBarWrapper: (child) => DragToMoveArea(child: child),
+            onOpenLoginModal: () => _openUnifiedAuthModal(),
+            onOpenMyPanelSso: _handleOpenMyPanelSso,
+            onStartAutoUpdate: _handleStartAutoUpdate,
+            onPickDirectory: (current) => FilePicker.platform.getDirectoryPath(
+              initialDirectory: current,
+            ),
+            onOpenLegacyExpertSettings: () {
+              showDialog<void>(
+                context: context,
+                builder: (_) => Dialog(
+                  child: SizedBox(
+                    width: 820,
+                    height: 540,
+                    child: DesktopSettingPage(
+                      initialTabkey: SettingsTabKey.general,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+      },
     );
   }
 }
