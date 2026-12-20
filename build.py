@@ -867,13 +867,22 @@ def build_flutter_arch_manjaro(version, features):
 
 
 def build_flutter_windows(version, features, skip_portable_pack):
+    extra_cargo = os.environ.get('INJADESK_CARGO_EXTRA_FEATURES', '').strip()
+    effective_features = f'{features},{extra_cargo}' if extra_cargo else features
     if not skip_cargo:
-        system2(f'cargo build --locked --features {features} --lib --release')
+        system2(f'cargo build --locked --features {effective_features} --lib --release')
         if not os.path.exists("target/release/librustdesk.dll"):
             print("cargo build failed, please check rust source code.")
             exit(-1)
+    portable_env = os.environ.get('INJADESK_PORTABLE', '0').strip().lower()
+    is_portable = 'true' if portable_env in ('1', 'true', 'yes') else 'false'
+    display_ver = os.environ.get('INJADESK_DISPLAY_VERSION', '1').strip() or '1'
     os.chdir('flutter')
-    system2('flutter build windows --release')
+    system2(
+        f'flutter build windows --release '
+        f'--dart-define=INJADESK_PORTABLE={is_portable} '
+        f'--dart-define=INJADESK_DISPLAY_VERSION={display_ver}'
+    )
     os.chdir('..')
     shutil.copy2('target/release/deps/dylib_virtual_display.dll',
                  flutter_build_dir_2)

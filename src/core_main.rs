@@ -145,18 +145,25 @@ pub fn core_main() -> Option<CoreMainAction> {
     if _is_flutter_invoke_new_connection {
         return core_main_invoke_new_connection(std::env::args()).map(CoreMainAction::StartUi);
     }
-    let click_setup = cfg!(windows) && args.is_empty() && crate::common::is_setup(&arg_exe);
-    if click_setup && !config::is_disable_installation() {
+    let is_portable = crate::injadesk::version::is_portable_edition();
+    let is_disable_install = config::is_disable_installation() || is_portable;
+    #[cfg(windows)]
+    let is_uninstalled_setup = args.is_empty()
+        && !is_disable_install
+        && (crate::common::is_setup(&arg_exe) || !crate::platform::is_cur_exe_the_installed());
+    #[cfg(not(windows))]
+    let is_uninstalled_setup = false;
+    let click_setup = is_uninstalled_setup;
+    if click_setup {
         args.push("--install".to_owned());
         flutter_args.push("--install".to_string());
     }
     if args.contains(&"--noinstall".to_string()) {
         args.clear();
+        flutter_args.retain(|arg| arg != "--install" && arg != "--noinstall");
     }
-    // The portable wrapper injects `--install` when its name ends with `install.exe`,
-    // including `no-install.exe`. Drop the argument instead of exiting so disabled
-    // clients can continue running as portable applications.
-    if config::is_disable_installation() {
+    // Portable edition and disabled-install builds never launch the installer or create services.
+    if is_disable_install {
         args.retain(|arg| arg != "--install");
         flutter_args.retain(|arg| arg != "--install");
     }
@@ -256,7 +263,7 @@ pub fn core_main() -> Option<CoreMainAction> {
                 if let Err(err) = platform::schedule_current_verified_update_file_cleanup() {
                     log::warn!("Failed to schedule verified update file cleanup: {}", err);
                 }
-                if config::is_disable_installation() {
+                if is_disable_install {
                     return None;
                 }
 
@@ -293,7 +300,7 @@ pub fn core_main() -> Option<CoreMainAction> {
                 }
                 return None;
             } else if args[0] == "--silent-install" {
-                if config::is_disable_installation() {
+                if is_disable_install {
                     return None;
                 }
                 let (printer_override, debug) = parse_silent_install_args(&args);
@@ -327,6 +334,9 @@ pub fn core_main() -> Option<CoreMainAction> {
                 }
                 return None;
             } else if args[0] == "--portable-service" {
+                if is_portable {
+                    return None;
+                }
                 crate::platform::elevate_or_run_as_system(
                     click_setup,
                     _is_elevate,

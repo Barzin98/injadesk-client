@@ -58,11 +58,11 @@ jobs:
           channel: "stable"
           flutter-version: ${{ env.FLUTTER_VERSION }}
 
-      - name: Run Flutter foundation unit tests
+      - name: Run Flutter foundation & installer tests
         working-directory: flutter
         run: |
           flutter pub get --enforce-lockfile
-          flutter test test/injadesk_foundation_test.dart
+          flutter test test/injadesk_foundation_test.dart test/injadesk_installer_test.dart
 
       - name: Verify brand assets and secrets presence
         env:
@@ -214,6 +214,7 @@ jobs:
           INJADESK_API_SERVER: ${{ secrets.INJADESK_API_SERVER }}
           INJADESK_RS_PUB_KEY: ${{ secrets.INJADESK_RS_PUB_KEY }}
           INJADESK_PORTABLE: ${{ matrix.portable_flag }}
+          INJADESK_CARGO_EXTRA_FEATURES: ${{ matrix.extra_features }}
         run: |
           python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
           mv ./flutter/build/windows/x64/runner/Release ./inJaDesk

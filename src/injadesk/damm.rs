@@ -191,7 +191,7 @@ mod tests {
                 let mut mutated = bytes.to_vec();
                 mutated[i] = d;
                 let s = String::from_utf8(mutated).unwrap();
-                assert!(!validate_10_digit_id(&s), "single-digit error missed: {s}");
+                assert!(!validate_10_digit_id(&s), "single-digit error missed: {}", s);
             }
         }
 
@@ -205,7 +205,8 @@ mod tests {
             let s = String::from_utf8(swapped).unwrap();
             assert!(
                 !validate_10_digit_id(&s),
-                "adjacent transposition missed: {s}"
+                "adjacent transposition missed: {}",
+                s
             );
         }
     }
