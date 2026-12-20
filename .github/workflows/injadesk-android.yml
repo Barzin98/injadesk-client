@@ -1,0 +1,162 @@
+name: InjaDesk Android Signed APK Build (com.injadesk.client)
+
+on:
+  workflow_dispatch:
+    inputs:
+      display_version:
+        description: "User-facing Display Version (e.g. 1, 1.1, 2)"
+        required: true
+        default: "1"
+      version_code:
+        description: "Android numeric versionCode (monotonic integer)"
+        required: true
+        default: "1"
+  push:
+    branches:
+      - injadesk-main
+    paths:
+      - "flutter/android/**"
+      - "flutter/lib/injadesk/mobile/**"
+      - "flutter/test/injadesk_mobile_shell_test.dart"
+      - ".github/workflows/injadesk-android.yml"
+
+concurrency:
+  group: injadesk-android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_VERSION: "1.75"
+  FLUTTER_VERSION: "3.24.5"
+  NDK_VERSION: "r25c"
+  INJADESK_DISPLAY_VERSION: ${{ inputs.display_version || '1' }}
+
+jobs:
+  android-preflight:
+    name: Verify Android Config, Signing Secrets & Mobile Shell Tests
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout injadesk-main with submodules
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          submodules: recursive
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+
+      - name: Run Mobile Shell & Unified Foundation Tests
+        working-directory: flutter
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter test test/injadesk_foundation_test.dart test/injadesk_mobile_shell_test.dart
+
+      - name: Verify com.injadesk.client identity & signing secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          grep -q 'applicationId "com.injadesk.client"' flutter/android/app/build.gradle
+          grep -q 'android:label="inJaDesk"' flutter/android/app/src/main/AndroidManifest.xml
+          grep -q 'android:scheme="injadesk"' flutter/android/app/src/main/AndroidManifest.xml
+          test -s flutter/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          test -n "$ANDROID_KEYSTORE_BASE64"
+          test -n "$ANDROID_KEYSTORE_PASSWORD"
+          test -n "$ANDROID_KEY_ALIAS"
+          test -n "$ANDROID_KEY_PASSWORD"
+          echo "INJADESK_ANDROID_PREFLIGHT_OK"
+
+  generate-bridge:
+    if: github.event_name == 'workflow_dispatch'
+    needs: [android-preflight]
+    uses: ./.github/workflows/bridge.yml
+    with:
+      use-cache: true
+
+  build-android-arm64:
+    if: github.event_name == 'workflow_dispatch'
+    name: Build Signed InjaDesk Android arm64-v8a APK
+    needs: [generate-bridge]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Restore bridge files
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bridge-artifact
+          path: ./
+
+      - name: Setup Java 17 & Android NDK
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+
+      - name: Setup Rust & cargo-ndk
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: aarch64-linux-android
+
+      - name: Decode Release Keystore (ephemeral, never persisted)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > flutter/android/app/injadesk-release.jks
+          cat > flutter/android/key.properties <<EOF
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyPassword=$ANDROID_KEY_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          storeFile=injadesk-release.jks
+          EOF
+
+      - name: Build Signed Release APK (arm64-v8a)
+        working-directory: flutter
+        env:
+          INJADESK_ID_SERVER: ${{ secrets.INJADESK_ID_SERVER }}
+          INJADESK_ID_SERVER_BACKUP: ${{ secrets.INJADESK_ID_SERVER_BACKUP }}
+          INJADESK_RELAY_SERVER: ${{ secrets.INJADESK_RELAY_SERVER }}
+          INJADESK_RELAY_SERVER_BACKUP: ${{ secrets.INJADESK_RELAY_SERVER_BACKUP }}
+          INJADESK_API_SERVER: ${{ secrets.INJADESK_API_SERVER }}
+          INJADESK_RS_PUB_KEY: ${{ secrets.INJADESK_RS_PUB_KEY }}
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter build apk --release \
+            --target-platform android-arm64 \
+            --split-per-abi \
+            --build-name="${{ env.INJADESK_DISPLAY_VERSION }}.0.0" \
+            --build-number="${{ inputs.version_code || '1' }}" \
+            --dart-define=INJADESK_PORTABLE=false \
+            --dart-define=INJADESK_DISPLAY_VERSION="${{ env.INJADESK_DISPLAY_VERSION }}"
+          mkdir -p ../dist
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "../dist/InjaDesk-v${{ env.INJADESK_DISPLAY_VERSION }}-android-arm64.apk"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "../dist/InjaDesk-latest.apk"
+          (cd ../dist && sha256sum *.apk > SHA256SUMS.txt)
+          rm -f android/app/injadesk-release.jks android/key.properties
+
+      - name: Upload Signed Android APK Artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: injadesk-android-apk
+          path: ./dist/

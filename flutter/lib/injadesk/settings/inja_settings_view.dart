@@ -35,56 +35,65 @@ class InjaSettingsView extends StatelessWidget {
 
         return Column(
           children: [
-            // Sub-header with Back button
-            Row(
-              children: [
-                OutlinedButton.icon(
-                  key: const ValueKey('settings_back_btn'),
-                  onPressed: onBack,
-                  style: OutlinedButton.styleFrom(
-                    side: BorderSide(color: p.borderStrong),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+            // Sub-header with Back button (responsive across Desktop & Mobile)
+            Align(
+              alignment: isFa ? Alignment.centerRight : Alignment.centerLeft,
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  OutlinedButton.icon(
+                    key: const ValueKey('settings_back_btn'),
+                    onPressed: onBack,
+                    style: OutlinedButton.styleFrom(
+                      side: BorderSide(color: p.borderStrong),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     ),
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  ),
-                  icon: Icon(
-                    isFa ? Icons.arrow_forward_rounded : Icons.arrow_back_rounded,
-                    size: 16,
-                    color: p.fg,
-                  ),
-                  label: Text(
-                    isFa ? 'بازگشت به صفحه اصلی' : 'Back to Home',
-                    style: TextStyle(
-                      fontFamily: InjaTheme.fontFamilyFa,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
+                    icon: Icon(
+                      isFa ? Icons.arrow_forward_rounded : Icons.arrow_back_rounded,
+                      size: 16,
                       color: p.fg,
                     ),
+                    label: Text(
+                      isFa ? 'بازگشت به صفحه اصلی' : 'Back to Home',
+                      style: TextStyle(
+                        fontFamily: InjaTheme.fontFamilyFa,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: p.fg,
+                      ),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 14),
-                Icon(Icons.tune_rounded, color: p.violet, size: 20),
-                const SizedBox(width: 6),
-                Text(
-                  isFa ? 'تنظیمات اینجادسک' : 'inJaDesk Settings',
-                  style: TextStyle(
-                    fontFamily: InjaTheme.fontFamilyFa,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    color: p.fg,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.tune_rounded, color: p.violet, size: 20),
+                      const SizedBox(width: 6),
+                      Text(
+                        isFa ? 'تنظیمات اینجادسک' : 'inJaDesk Settings',
+                        style: TextStyle(
+                          fontFamily: InjaTheme.fontFamilyFa,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: p.fg,
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                const Spacer(),
-                Text(
-                  '${s.t('version_prefix')} $kInjaDeskDisplayVersion ($kInjaDeskBinaryVersion)',
-                  style: TextStyle(
-                    fontFamily: InjaTheme.fontFamilyFa,
-                    fontSize: 11.5,
-                    color: p.fgMuted,
+                  Text(
+                    '${s.t('version_prefix')} $kInjaDeskDisplayVersion ($kInjaDeskBinaryVersion)',
+                    style: TextStyle(
+                      fontFamily: InjaTheme.fontFamilyFa,
+                      fontSize: 11.5,
+                      color: p.fgMuted,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
             const SizedBox(height: 12),
 
@@ -359,13 +368,15 @@ class InjaSettingsView extends StatelessWidget {
             children: [
               Icon(icon, color: p.violet, size: 18),
               const SizedBox(width: 8),
-              Text(
-                title,
-                style: TextStyle(
-                  fontFamily: InjaTheme.fontFamilyFa,
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w800,
-                  color: p.fg,
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontFamily: InjaTheme.fontFamilyFa,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: p.fg,
+                  ),
                 ),
               ),
             ],
