@@ -1,0 +1,583 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_hbb/injadesk/auth/inja_dpapi_vault.dart';
+import 'package:flutter_hbb/injadesk/i18n/inja_strings.dart';
+import 'package:flutter_hbb/injadesk/services/inja_api_service.dart';
+import 'package:flutter_hbb/injadesk/theme/inja_theme.dart';
+import 'package:flutter_hbb/injadesk/version.dart';
+
+enum _AuthStep { chooseMethod, enterEmail, existingLogin, newUserOtp }
+
+/// Unified Login / Register Modal (Spec §6.1 & §6.2):
+/// - Works from Main Window OR mid-session without disconnecting active remote tabs
+/// - Option 1: One-click Google OAuth (`injadesk://auth-callback`)
+/// - Option 2: Unified Email check -> Existing password login OR New User 6-digit OTP
+///   + 10-char mixed password + "Generate Suggested Password" (auto-sends 2 PDF legal docs)
+class InjaUnifiedAuthModal extends StatefulWidget {
+  final InjaApiService api;
+  final InjaLang lang;
+  final String? contextualSubtitle;
+  final Future<void> Function(String url)? onLaunchGoogleOAuth;
+  final Future<void> Function(InjaAuthSession session) onAuthenticated;
+
+  const InjaUnifiedAuthModal({
+    super.key,
+    required this.api,
+    required this.lang,
+    this.contextualSubtitle,
+    this.onLaunchGoogleOAuth,
+    required this.onAuthenticated,
+  });
+
+  @override
+  State<InjaUnifiedAuthModal> createState() => _InjaUnifiedAuthModalState();
+}
+
+class _InjaUnifiedAuthModalState extends State<InjaUnifiedAuthModal> {
+  _AuthStep _step = _AuthStep.chooseMethod;
+  final _emailCtrl = TextEditingController();
+  final _passwordCtrl = TextEditingController();
+  final _otpCtrl = TextEditingController();
+  final _nameCtrl = TextEditingController();
+
+  bool _busy = false;
+  bool _obscurePassword = true;
+  String? _errorText;
+  String? _infoText;
+
+  bool get _isFa => widget.lang == InjaLang.fa;
+  InjaStrings get _s => InjaStrings(widget.lang);
+
+  @override
+  void dispose() {
+    _emailCtrl.dispose();
+    _passwordCtrl.dispose();
+    _otpCtrl.dispose();
+    _nameCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _handleGoogleLogin() async {
+    setState(() {
+      _errorText = null;
+      _infoText = _isFa
+          ? 'مرورگر برای ورود امن با گوگل باز شد. پس از تایید، به‌صورت خودکار وارد برنامه می‌شوید.'
+          : 'Browser opened for secure Google Sign-In. You will return automatically once approved.';
+    });
+    const oauthUrl =
+        '$kInjaDeskApiBaseUrl/api/v1/auth/google/start?redirect_uri=injadesk://auth-callback';
+    await widget.onLaunchGoogleOAuth?.call(oauthUrl);
+  }
+
+  Future<void> _handleCheckEmail() async {
+    final email = _emailCtrl.text.trim();
+    if (!email.contains('@') || !email.contains('.')) {
+      setState(() {
+        _errorText = _isFa ? 'لطفاً یک ایمیل معتبر وارد کنید.' : 'Please enter a valid email address.';
+      });
+      return;
+    }
+
+    setState(() {
+      _busy = true;
+      _errorText = null;
+      _infoText = null;
+    });
+
+    try {
+      final res = await widget.api.checkUnifiedEmail(email);
+      final exists = res['exists'] == true;
+      if (exists) {
+        setState(() => _step = _AuthStep.existingLogin);
+      } else {
+        await widget.api.requestEmailOtp(email);
+        setState(() {
+          _step = _AuthStep.newUserOtp;
+          _infoText = _isFa
+              ? 'کد تایید ۶ رقمی به ایمیل شما ارسال شد. رمز حداقل ۱۰ کاراکتری (ترکیب حروف کوچک، بزرگ و عدد) انتخاب کنید.'
+              : 'A 6-digit verification code was sent to your email. Choose a 10+ char mixed password.';
+        });
+      }
+    } catch (e) {
+      setState(() {
+        _errorText = _isFa
+            ? 'ارتباط با سرور احراز هویت ناموفق بود. دوباره تلاش کنید.'
+            : 'Failed to contact authentication server. Please try again.';
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _handleExistingLogin() async {
+    final email = _emailCtrl.text.trim();
+    final password = _passwordCtrl.text;
+    if (password.isEmpty) {
+      setState(() {
+        _errorText = _isFa ? 'رمز عبور را وارد کنید.' : 'Please enter your password.';
+      });
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _errorText = null;
+    });
+    try {
+      final res = await widget.api.loginWithEmailPassword(
+        email: email,
+        password: password,
+      );
+      final token = (res['access_token'] ?? res['token'] ?? '').toString();
+      if (token.isEmpty) {
+        setState(() {
+          _errorText = (res['message_fa'] ??
+                  (_isFa ? 'ایمیل یا رمز عبور اشتباه است.' : 'Invalid email or password.'))
+              .toString();
+        });
+        return;
+      }
+      final user = res['user'] as Map<String, dynamic>? ?? const {};
+      final session = InjaAuthSession(
+        accessToken: token,
+        userName: (user['full_name'] ?? user['name'] ?? email.split('@').first).toString(),
+        userEmail: (user['email'] ?? email).toString(),
+        aliasPhraseFa: res['alias_phrase_fa']?.toString(),
+      );
+      await widget.onAuthenticated(session);
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (_) {
+      setState(() {
+        _errorText = _isFa ? 'ورود ناموفق بود.' : 'Sign-in failed.';
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _handleCompleteRegistration() async {
+    final email = _emailCtrl.text.trim();
+    final code = _otpCtrl.text.trim();
+    final password = _passwordCtrl.text;
+
+    if (code.length != 6) {
+      setState(() {
+        _errorText = _isFa ? 'کد تایید ۶ رقمی را کامل وارد کنید.' : 'Enter the full 6-digit code.';
+      });
+      return;
+    }
+    if (!InjaPasswordAdvisor.isStrongAccountPassword(password)) {
+      setState(() {
+        _errorText = _isFa
+            ? 'رمز عبور باید حداقل ۱۰ کاراکتر و ترکیبی از حروف کوچک، بزرگ انگلیسی و عدد باشد.'
+            : 'Password must be at least 10 characters with uppercase, lowercase, and digits.';
+      });
+      return;
+    }
+
+    setState(() {
+      _busy = true;
+      _errorText = null;
+    });
+
+    try {
+      final res = await widget.api.verifyEmailOtp(
+        email: email,
+        code: code,
+        password: password,
+        fullName: _nameCtrl.text.trim(),
+      );
+      final token = (res['access_token'] ?? res['token'] ?? '').toString();
+      if (token.isEmpty) {
+        setState(() {
+          _errorText = (res['message_fa'] ??
+                  (_isFa ? 'کد تایید نامعتبر یا منقضی است.' : 'Invalid or expired verification code.'))
+              .toString();
+        });
+        return;
+      }
+      final user = res['user'] as Map<String, dynamic>? ?? const {};
+      final session = InjaAuthSession(
+        accessToken: token,
+        userName: (user['full_name'] ??
+                (_nameCtrl.text.trim().isNotEmpty
+                    ? _nameCtrl.text.trim()
+                    : email.split('@').first))
+            .toString(),
+        userEmail: email,
+        aliasPhraseFa: res['alias_phrase_fa']?.toString(),
+      );
+      await widget.onAuthenticated(session);
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (_) {
+      setState(() {
+        _errorText = _isFa ? 'تکمیل ثبت‌نام ناموفق بود.' : 'Registration failed.';
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _generateSuggestedPassword() {
+    final strong = InjaPasswordAdvisor.generateStrongAccountPassword();
+    _passwordCtrl.text = strong;
+    setState(() {
+      _obscurePassword = false;
+      _infoText = _isFa
+          ? 'رمز قوی پیشنهادی تولید شد (می‌توانید کپی یا ویرایش کنید).'
+          : 'Strong suggested password generated.';
+    });
+    Clipboard.setData(ClipboardData(text: strong));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = InjaTheme.paletteOf(context);
+    final strongOk = InjaPasswordAdvisor.isStrongAccountPassword(_passwordCtrl.text);
+
+    return Directionality(
+      textDirection: _s.direction,
+      child: AlertDialog(
+        backgroundColor: p.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: BorderSide(color: p.borderStrong),
+        ),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: p.violetSoft,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(Icons.verified_user_rounded, color: p.violet, size: 20),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                _s.t('login_register'),
+                style: TextStyle(
+                  fontFamily: InjaTheme.fontFamilyFa,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: p.fg,
+                ),
+              ),
+            ),
+            IconButton(
+              onPressed: _busy ? null : () => Navigator.of(context).pop(false),
+              icon: Icon(Icons.close_rounded, color: p.fgMuted, size: 20),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (widget.contextualSubtitle != null) ...[
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    margin: const EdgeInsets.only(bottom: 12),
+                    decoration: BoxDecoration(
+                      color: p.indigoSoft,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      widget.contextualSubtitle!,
+                      style: TextStyle(
+                        fontFamily: InjaTheme.fontFamilyFa,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: p.indigo,
+                      ),
+                    ),
+                  ),
+                ],
+                if (_errorText != null) ...[
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    margin: const EdgeInsets.only(bottom: 10),
+                    decoration: BoxDecoration(
+                      color: p.coralSoft,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: p.coral.withOpacity(0.5)),
+                    ),
+                    child: Text(
+                      _errorText!,
+                      style: TextStyle(
+                        fontFamily: InjaTheme.fontFamilyFa,
+                        fontSize: 12,
+                        color: p.coral,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+                if (_infoText != null) ...[
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    margin: const EdgeInsets.only(bottom: 10),
+                    decoration: BoxDecoration(
+                      color: p.emeraldSoft,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      _infoText!,
+                      style: TextStyle(
+                        fontFamily: InjaTheme.fontFamilyFa,
+                        fontSize: 12,
+                        color: p.emerald,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+
+                if (_step == _AuthStep.chooseMethod) ...[
+                  // Option 1: One-click Google OAuth
+                  SizedBox(
+                    height: 46,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: p.brandGradient,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: ElevatedButton.icon(
+                        key: const ValueKey('auth_google_btn'),
+                        onPressed: _busy ? null : _handleGoogleLogin,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.transparent,
+                          shadowColor: Colors.transparent,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        icon: const Icon(Icons.g_mobiledata_rounded, size: 26),
+                        label: Text(
+                          _s.t('login_with_google'),
+                          style: const TextStyle(
+                            fontFamily: InjaTheme.fontFamilyFa,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  // Option 2: Custom Email Unified Login / Registration
+                  SizedBox(
+                    height: 46,
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('auth_email_choose_btn'),
+                      onPressed: _busy
+                          ? null
+                          : () => setState(() {
+                                _errorText = null;
+                                _step = _AuthStep.enterEmail;
+                              }),
+                      style: OutlinedButton.styleFrom(
+                        side: BorderSide(color: p.borderStrong, width: 1.3),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      icon: Icon(Icons.mail_outline_rounded, color: p.violet, size: 19),
+                      label: Text(
+                        _s.t('login_with_email'),
+                        style: TextStyle(
+                          fontFamily: InjaTheme.fontFamilyFa,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: p.fg,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+
+                if (_step == _AuthStep.enterEmail) ...[
+                  TextField(
+                    key: const ValueKey('auth_email_input'),
+                    controller: _emailCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    textDirection: TextDirection.ltr,
+                    onSubmitted: (_) => _handleCheckEmail(),
+                    decoration: InputDecoration(
+                      labelText: _isFa ? 'نشانی ایمیل شما' : 'Email address',
+                      hintText: 'you@example.com',
+                      prefixIcon: const Icon(Icons.alternate_email_rounded, size: 18),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton(
+                    key: const ValueKey('auth_email_continue_btn'),
+                    onPressed: _busy ? null : _handleCheckEmail,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: p.violet,
+                      minimumSize: const Size.fromHeight(44),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    child: _busy
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : Text(_isFa ? 'ادامه' : 'Continue'),
+                  ),
+                ],
+
+                if (_step == _AuthStep.existingLogin) ...[
+                  Text(
+                    _isFa
+                        ? 'حساب ${_emailCtrl.text.trim()} شناسایی شد. رمز عبور خود را وارد کنید:'
+                        : 'Account ${_emailCtrl.text.trim()} found. Enter your password:',
+                    style: TextStyle(fontSize: 12.5, color: p.fgSecondary),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    key: const ValueKey('auth_login_password_input'),
+                    controller: _passwordCtrl,
+                    obscureText: _obscurePassword,
+                    textDirection: TextDirection.ltr,
+                    onSubmitted: (_) => _handleExistingLogin(),
+                    decoration: InputDecoration(
+                      labelText: _isFa ? 'رمز عبور' : 'Password',
+                      suffixIcon: IconButton(
+                        onPressed: () =>
+                            setState(() => _obscurePassword = !_obscurePassword),
+                        icon: Icon(
+                          _obscurePassword
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                          size: 18,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton(
+                    key: const ValueKey('auth_login_submit_btn'),
+                    onPressed: _busy ? null : _handleExistingLogin,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: p.violet,
+                      minimumSize: const Size.fromHeight(44),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    child: Text(_isFa ? 'ورود به حساب' : 'Sign In'),
+                  ),
+                ],
+
+                if (_step == _AuthStep.newUserOtp) ...[
+                  TextField(
+                    key: const ValueKey('auth_otp_input'),
+                    controller: _otpCtrl,
+                    keyboardType: TextInputType.number,
+                    maxLength: 6,
+                    textDirection: TextDirection.ltr,
+                    decoration: InputDecoration(
+                      labelText: _isFa ? 'کد تایید ۶ رقمی ایمیل' : '6-digit email OTP code',
+                      counterText: '',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    key: const ValueKey('auth_fullname_input'),
+                    controller: _nameCtrl,
+                    decoration: InputDecoration(
+                      labelText: _isFa ? 'نام نمایشی (اختیاری)' : 'Display name (optional)',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    key: const ValueKey('auth_register_password_input'),
+                    controller: _passwordCtrl,
+                    obscureText: _obscurePassword,
+                    textDirection: TextDirection.ltr,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      labelText: _isFa
+                          ? 'رمز عبور جدید (حداقل ۱۰ کاراکتر ترکیبی)'
+                          : 'New password (min 10 mixed chars)',
+                      suffixIcon: IconButton(
+                        onPressed: () =>
+                            setState(() => _obscurePassword = !_obscurePassword),
+                        icon: Icon(
+                          _obscurePassword
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                          size: 18,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Icon(
+                        strongOk ? Icons.check_circle_rounded : Icons.info_outline_rounded,
+                        size: 15,
+                        color: strongOk ? p.emerald : p.fgMuted,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          strongOk
+                              ? (_isFa ? 'رمز عبور قوی و مورد تایید است' : 'Strong password ready')
+                              : (_isFa
+                                  ? 'حداقل ۱۰ کاراکتر شامل حروف کوچک، بزرگ و عدد'
+                                  : 'Min 10 chars: uppercase, lowercase, digit'),
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: strongOk ? p.emerald : p.fgMuted,
+                          ),
+                        ),
+                      ),
+                      TextButton.icon(
+                        key: const ValueKey('auth_generate_password_btn'),
+                        onPressed: _generateSuggestedPassword,
+                        icon: Icon(Icons.auto_fix_high_rounded, size: 15, color: p.violet),
+                        label: Text(
+                          _s.t('generate_password'),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: p.violet,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    key: const ValueKey('auth_register_submit_btn'),
+                    onPressed: _busy ? null : _handleCompleteRegistration,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: p.violet,
+                      minimumSize: const Size.fromHeight(44),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    child: Text(_isFa
+                        ? 'تایید و ساخت حساب (ارسال نسخه PDF قوانین)'
+                        : 'Verify & Create Account'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -2716,7 +2716,7 @@ impl Connection<'_> {
     // match clears this state immediately, and the counter also resets whenever the
     // temporary password changes or is rotated.
     fn check_update_temporary_password(&self, temporary_password_success: bool) {
-        const MAX_CONSECUTIVE_FAILURES: i32 = 10;
+        const MAX_CONSECUTIVE_FAILURES: i32 = crate::injadesk::security::MAX_TEMP_PASSWORD_FAILURES;
         #[derive(Default)]
         struct State {
             password: String,
@@ -2730,6 +2730,13 @@ impl Connection<'_> {
         if !password::temporary_enabled() {
             return;
         }
+
+        let my_id = Config::get_id();
+        crate::injadesk::security::report_auth_attempt_async(
+            my_id,
+            temporary_password_success,
+            self.ip.clone(),
+        );
 
         let mut state = TEMPORARY_PASSWORD_FAILURES.lock().unwrap();
         let current_password = password::temporary_password();
@@ -2746,20 +2753,28 @@ impl Connection<'_> {
             return;
         }
         state.failures += 1;
+        let delay = crate::injadesk::security::failure_backoff_duration(state.failures);
 
         if state.failures < MAX_CONSECUTIVE_FAILURES {
+            drop(state);
+            if !delay.is_zero() {
+                std::thread::sleep(delay);
+            }
             return;
         }
 
-        password::update_temporary_password();
-        let new_password = password::temporary_password();
+        let new_password = crate::injadesk::security::rotate_readable_temporary_password();
         log::warn!(
-            "Temporary password rotated after too many consecutive wrong attempts: failures={}, ip={}",
+            "InjaDesk temporary password auto-rotated after {} consecutive wrong attempts: ip={}",
             state.failures,
             self.ip,
         );
         state.password = new_password;
         state.failures = 0;
+        drop(state);
+        if !delay.is_zero() {
+            std::thread::sleep(delay);
+        }
     }
 
     fn validate_password(&mut self, allow_permanent_password: bool) -> bool {

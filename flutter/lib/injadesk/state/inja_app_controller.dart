@@ -338,6 +338,22 @@ class InjaAppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Triggered instantly when `/api/heartbeat` returns `factory_reset: true`
+  /// after the user revoked this device from `my.injadesk.com` (Spec §6.5).
+  void performRemoteFactoryReset({required String newNumericId}) {
+    _isLoggedIn = false;
+    _accessToken = null;
+    _userName = null;
+    _userEmail = null;
+    _myAliasPhraseFa = null;
+    _accountDevices = [];
+    _favoritePeers = [];
+    _myNumericId = newNumericId;
+    _myTempPassword = generateReadablePassword();
+    onPersistOption?.call('injadesk-ephemeral-password', _myTempPassword);
+    notifyListeners();
+  }
+
   void setPrivacyControls({
     bool? speaker,
     bool? mic,

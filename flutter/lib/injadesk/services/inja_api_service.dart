@@ -218,7 +218,7 @@ class InjaApiService {
         )
         .timeout(const Duration(seconds: 8));
     if (resp.statusCode >= 200 && resp.statusCode < 300) {
-      final data = jsonDecode(resp.body) as Map<String, dynamic>;
+      final data = jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
       return InjaAllocatedIdentity.fromJson(data);
     }
     return null;
@@ -237,7 +237,7 @@ class InjaApiService {
         )
         .timeout(const Duration(seconds: 6));
     if (resp.statusCode >= 200 && resp.statusCode < 300) {
-      final data = jsonDecode(resp.body) as Map<String, dynamic>;
+      final data = jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
       return InjaResolvedTarget.fromJson(data);
     }
     return null;
@@ -249,7 +249,7 @@ class InjaApiService {
         .get(uri, headers: _headers())
         .timeout(const Duration(seconds: 6));
     if (resp.statusCode >= 200 && resp.statusCode < 300) {
-      final data = jsonDecode(resp.body) as Map<String, dynamic>;
+      final data = jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
       return InjaUpdateInfo.fromJson(data);
     }
     return null;
@@ -261,7 +261,7 @@ class InjaApiService {
         .get(uri, headers: _headers(bearerToken))
         .timeout(const Duration(seconds: 8));
     if (resp.statusCode >= 200 && resp.statusCode < 300) {
-      final decoded = jsonDecode(resp.body);
+      final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
       final rawList = decoded is Map<String, dynamic>
           ? (decoded['devices'] as List? ?? const [])
           : (decoded as List? ?? const []);
@@ -291,7 +291,7 @@ class InjaApiService {
           body: jsonEncode({'email': email}),
         )
         .timeout(const Duration(seconds: 8));
-    return jsonDecode(resp.body) as Map<String, dynamic>;
+    return jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
   }
 
   Future<Map<String, dynamic>> requestEmailOtp(String email) async {
@@ -303,7 +303,7 @@ class InjaApiService {
           body: jsonEncode({'email': email}),
         )
         .timeout(const Duration(seconds: 10));
-    return jsonDecode(resp.body) as Map<String, dynamic>;
+    return jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
   }
 
   Future<Map<String, dynamic>> verifyEmailOtp({
@@ -325,7 +325,7 @@ class InjaApiService {
           }),
         )
         .timeout(const Duration(seconds: 12));
-    return jsonDecode(resp.body) as Map<String, dynamic>;
+    return jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
   }
 
   Future<Map<String, dynamic>> loginWithEmailPassword({
@@ -340,7 +340,7 @@ class InjaApiService {
           body: jsonEncode({'email': email, 'password': password}),
         )
         .timeout(const Duration(seconds: 10));
-    return jsonDecode(resp.body) as Map<String, dynamic>;
+    return jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
   }
 
   Future<String?> issueSsoPanelUrl(String bearerToken) async {
@@ -349,7 +349,7 @@ class InjaApiService {
         .post(uri, headers: _headers(bearerToken), body: '{}')
         .timeout(const Duration(seconds: 8));
     if (resp.statusCode >= 200 && resp.statusCode < 300) {
-      final data = jsonDecode(resp.body) as Map<String, dynamic>;
+      final data = jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
       return data['sso_url']?.toString();
     }
     return null;

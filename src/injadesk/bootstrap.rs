@@ -64,10 +64,12 @@ pub fn init() {
             Config::set_option("enable-clipboard".to_owned(), "Y".to_owned());
         }
 
-        // 4. Portable Edition: always start with a fresh readable 10-char password (HM128 - GR569).
+        // 4. Seed readable 10-char temporary password (`HM128 - GR569`) into host engine.
+        // Portable edition always rotates on launch; standard edition enforces format.
         if version::is_portable_edition() {
-            let fresh_pw = password::generate_remote_password();
-            Config::set_option("injadesk-ephemeral-password".to_owned(), fresh_pw);
+            super::security::rotate_readable_temporary_password();
+        } else {
+            super::security::ensure_readable_temporary_password();
         }
     });
 }

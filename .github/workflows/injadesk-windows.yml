@@ -58,11 +58,11 @@ jobs:
           channel: "stable"
           flutter-version: ${{ env.FLUTTER_VERSION }}
 
-      - name: Run Flutter foundation, installer & main window tests
+      - name: Run Flutter InjaDesk test suites
         working-directory: flutter
         run: |
           flutter pub get --enforce-lockfile
-          flutter test test/injadesk_foundation_test.dart test/injadesk_installer_test.dart test/injadesk_main_window_test.dart
+          flutter test test/injadesk_foundation_test.dart test/injadesk_installer_test.dart test/injadesk_main_window_test.dart test/injadesk_auth_security_test.dart
 
       - name: Verify brand assets and secrets presence
         env:

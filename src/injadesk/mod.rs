@@ -9,4 +9,5 @@ pub mod bootstrap;
 pub mod config;
 pub mod damm;
 pub mod password;
+pub mod security;
 pub mod version;

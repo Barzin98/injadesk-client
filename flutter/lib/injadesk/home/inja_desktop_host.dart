@@ -7,18 +7,23 @@ import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
+import 'package:flutter_hbb/injadesk/auth/inja_dpapi_vault.dart';
+import 'package:flutter_hbb/injadesk/auth/inja_smart_merge_dialog.dart';
+import 'package:flutter_hbb/injadesk/auth/inja_unified_auth_modal.dart';
 import 'package:flutter_hbb/injadesk/home/inja_main_window.dart';
 import 'package:flutter_hbb/injadesk/i18n/inja_strings.dart';
 import 'package:flutter_hbb/injadesk/services/inja_api_service.dart';
 import 'package:flutter_hbb/injadesk/state/inja_app_controller.dart';
 import 'package:flutter_hbb/injadesk/utils/damm.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
+import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher_string.dart';
 import 'package:window_manager/window_manager.dart';
 
 /// Production Desktop Host wiring [InjaMainWindow] to RustDesk FFI (`gFFI`/`bind`),
-/// Windows `window_manager`, live `hbbs` online queries, Windows `.lnk` direct desktop
-/// shortcuts, one-time tray toast notifications, and `api.injadesk.com`.
+/// Windows `window_manager`, DPAPI Auth Vault, Unified Login + Smart Merge,
+/// live `hbbs` online queries, Windows `.lnk` direct desktop shortcuts,
+/// one-time tray toast notifications, heartbeat factory-reset, and `api.injadesk.com`.
 class InjaDesktopHost extends StatefulWidget {
   final Widget Function(
     BuildContext context,
@@ -42,7 +47,9 @@ class InjaDesktopHost extends StatefulWidget {
 
 class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
   late final InjaAppController _controller;
+  final InjaDpapiVault _vault = const InjaDpapiVault();
   Timer? _syncTimer;
+  Timer? _heartbeatTimer;
 
   @override
   void initState() {
@@ -105,11 +112,15 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
     _syncTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       _syncFromRustModel();
     });
+    _heartbeatTimer = Timer.periodic(const Duration(seconds: 45), (_) {
+      _pollHeartbeatAndFactoryReset();
+    });
   }
 
   @override
   void dispose() {
     _syncTimer?.cancel();
+    _heartbeatTimer?.cancel();
     windowManager.removeListener(this);
     _controller.dispose();
     super.dispose();
@@ -117,12 +128,25 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
 
   @override
   void onWindowClose() {
-    // Spec §7.1: Close button moves silently to System Tray without interrupting sessions
     _handleCloseToTray();
   }
 
   Future<void> _bootstrapAsync() async {
     _syncFromRustModel();
+
+    // Restore Windows DPAPI encrypted session when non-portable
+    if (!_controller.isPortable) {
+      final restored = await _vault.loadSession();
+      if (restored != null && mounted) {
+        _controller.setAuthenticatedUser(
+          token: restored.accessToken,
+          name: restored.userName,
+          email: restored.userEmail,
+          aliasPhraseFa: restored.aliasPhraseFa,
+        );
+      }
+    }
+
     final hasCam = await _detectCameraHardware();
     if (mounted) {
       _controller.setPrivacyControls(hasCameraHardware: hasCam);
@@ -130,6 +154,103 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
     final fingerprint = await bind.mainGetMyId();
     await _controller.bootstrapFromServer(
       deviceFingerprint: fingerprint.isNotEmpty ? fingerprint : 'windows-host',
+    );
+  }
+
+  Future<void> _pollHeartbeatAndFactoryReset() async {
+    if (_controller.myNumericId.isEmpty) return;
+    try {
+      final uri = Uri.parse('${_controller.api.baseUrl}/api/heartbeat');
+      final resp = await http
+          .post(
+            uri,
+            headers: {
+              'Content-Type': 'application/json',
+              if (_controller.accessToken != null)
+                'Authorization': 'Bearer ${_controller.accessToken}',
+            },
+            body: jsonEncode({
+              'id': _controller.myNumericId,
+              'uuid': await bind.mainGetMyId(),
+            }),
+          )
+          .timeout(const Duration(seconds: 6));
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        final data = jsonDecode(resp.body) as Map<String, dynamic>;
+        if (data['factory_reset'] == true) {
+          await _executeRemoteFactoryReset();
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _executeRemoteFactoryReset() async {
+    await _vault.wipe();
+    final fresh = await _controller.api.allocateIdentity(
+      deviceFingerprint: 'reset-${DateTime.now().millisecondsSinceEpoch}',
+      isEphemeralPortable: _controller.isPortable,
+    );
+    final newId = fresh?.numericId ?? '';
+    _controller.performRemoteFactoryReset(newNumericId: newId);
+    if (mounted) {
+      final isFa = _controller.lang == InjaLang.fa;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text(
+            isFa
+                ? 'این دستگاه از پنل کاربری لغو دسترسی شد و با شناسه ۱۰ رقمی جدید ریست گردید.'
+                : 'This device was revoked from the web panel and factory-reset with a fresh 10-digit ID.',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _handleAuthenticatedSession(InjaAuthSession session) async {
+    await _vault.saveSession(session);
+    final localCount =
+        _controller.favoritePeers.length + _controller.recentPeers.length;
+    _controller.setAuthenticatedUser(
+      token: session.accessToken,
+      name: session.userName,
+      email: session.userEmail,
+      aliasPhraseFa: session.aliasPhraseFa,
+    );
+
+    // Mandatory Smart Merge confirmation when guest had local saved/recent peers (ADR-008)
+    if (mounted && localCount > 0) {
+      final mergeRes = await showDialog<InjaSmartMergeResult>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => InjaSmartMergeDialog(
+          lang: _controller.lang,
+          localPeerCount: localCount,
+        ),
+      );
+      if (mergeRes?.choice == InjaSmartMergeChoice.keepCloudOnly) {
+        _controller.setRecentPeers(const []);
+      }
+    }
+
+    final fingerprint = await bind.mainGetMyId();
+    await _controller.bootstrapFromServer(
+      deviceFingerprint: fingerprint.isNotEmpty ? fingerprint : 'windows-host',
+    );
+  }
+
+  /// Handles `injadesk://auth-callback?token=...&name=...&email=...` from Google OAuth.
+  Future<void> handleOAuthDeepLink(Uri uri) async {
+    if (uri.scheme != 'injadesk' || uri.host != 'auth-callback') return;
+    final token = uri.queryParameters['token'] ?? '';
+    if (token.isEmpty) return;
+    await _handleAuthenticatedSession(
+      InjaAuthSession(
+        accessToken: token,
+        userName: uri.queryParameters['name'] ?? '',
+        userEmail: uri.queryParameters['email'] ?? '',
+        aliasPhraseFa: uri.queryParameters['alias'],
+      ),
     );
   }
 
@@ -173,7 +294,6 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
   Future<bool> _queryPeerOnlineViaHbbs(String numericId) async {
     try {
       await bind.queryOnlines(ids: [numericId]);
-      // Fall back to API resolve if local online cache has not yet returned
       final res = await _controller.api.resolveTarget(
         numericId,
         bearerToken: _controller.accessToken,
@@ -211,7 +331,6 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
 
   Future<void> _handleCloseToTray() async {
     await windowManager.hide();
-    // Respect Windows 11 notification rules: notify once only on first hide
     final alreadyShown =
         bind.mainGetOptionSync(key: 'injadesk-tray-toast-shown') == 'Y';
     if (!alreadyShown && _controller.consumeOneTimeTrayToast() && Platform.isWindows) {
@@ -261,7 +380,6 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
     exit(0);
   }
 
-  /// Creates a direct Windows desktop `.lnk` shortcut using `shortcut_remote.ico` (Spec §7.4).
   Future<void> _createWindowsDirectShortcut(InjaPeerItem peer) async {
     if (!Platform.isWindows) return;
     final exe = Platform.resolvedExecutable;
@@ -322,6 +440,30 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
     }
   }
 
+  void _openUnifiedAuthModal({String? contextualSubtitle}) {
+    if (widget.loginModalBuilder != null) {
+      showDialog<void>(
+        context: context,
+        builder: (ctx) => widget.loginModalBuilder!(ctx, _controller),
+      );
+      return;
+    }
+    showDialog<void>(
+      context: context,
+      builder: (_) => InjaUnifiedAuthModal(
+        api: _controller.api,
+        lang: _controller.lang,
+        contextualSubtitle: contextualSubtitle,
+        onLaunchGoogleOAuth: (url) async {
+          if (await canLaunchUrlString(url)) {
+            await launchUrlString(url, mode: LaunchMode.externalApplication);
+          }
+        },
+        onAuthenticated: _handleAuthenticatedSession,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -329,14 +471,7 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
       body: InjaMainWindow(
         controller: _controller,
         titleBarWrapper: (child) => DragToMoveArea(child: child),
-        onOpenLoginModal: () {
-          if (widget.loginModalBuilder != null) {
-            showDialog<void>(
-              context: context,
-              builder: (ctx) => widget.loginModalBuilder!(ctx, _controller),
-            );
-          }
-        },
+        onOpenLoginModal: () => _openUnifiedAuthModal(),
         onOpenMyPanelSso: _handleOpenMyPanelSso,
         onStartAutoUpdate: _handleStartAutoUpdate,
         onPickDirectory: (current) => FilePicker.platform.getDirectoryPath(
