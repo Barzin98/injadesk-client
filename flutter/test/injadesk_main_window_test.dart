@@ -1,0 +1,268 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_hbb/injadesk/home/inja_main_window.dart';
+import 'package:flutter_hbb/injadesk/i18n/inja_strings.dart';
+import 'package:flutter_hbb/injadesk/services/inja_api_service.dart';
+import 'package:flutter_hbb/injadesk/state/inja_app_controller.dart';
+import 'package:flutter_hbb/injadesk/theme/inja_theme.dart';
+import 'package:flutter_hbb/injadesk/utils/damm.dart';
+
+void main() {
+  String valid10DigitId(String nineDigits) {
+    final c = computeDammCheckDigit(nineDigits);
+    return '$nineDigits$c';
+  }
+
+  testWidgets(
+    'InjaMainWindow enforces strict My ID vs Target Input split, Dual Checkmarks, and Guest alias hiding',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1100, 760);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final myId = valid10DigitId('253270964');
+      final peerId = valid10DigitId('481920375');
+      String? connectedId;
+
+      final ctrl = InjaAppController(
+        myNumericId: myId,
+        myAliasPhraseFa: 'سیب دریا باران',
+        isLoggedIn: false,
+        queryPeerOnlineOverride: (id) async => id == peerId,
+        onConnectPeer: (id, {displayTitle, viewOnly = false}) async {
+          connectedId = id;
+        },
+      );
+      addTearDown(ctrl.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: InjaTheme.build(Brightness.light),
+          home: Scaffold(body: InjaMainWindow(controller: ctrl)),
+        ),
+      );
+
+      // 1. My ID is formatted in 2-digit groups, guest hides 3-word alias & shows login prompt
+      expect(find.text(formatGroupedNumericId(myId)), findsOneWidget);
+      expect(find.text('سیب دریا باران'), findsNothing);
+      expect(find.byKey(const ValueKey('guest_alias_login_prompt')), findsOneWidget);
+
+      // 2. Target Input starts completely empty and has NO copy button
+      final targetField = tester.widget<TextField>(
+        find.byKey(const ValueKey('target_peer_input')),
+      );
+      expect(targetField.controller?.text, isEmpty);
+
+      // 3. Invalid 10-digit checksum fails Tick #1
+      final badId = '${peerId.substring(0, 9)}${(int.parse(peerId[9]) + 1) % 10}';
+      await tester.enterText(find.byKey(const ValueKey('target_peer_input')), badId);
+      await tester.pump();
+      expect(ctrl.target.tick1ValidStructure, isFalse);
+
+      // 4. Valid 10-digit Damm ID immediately lights Tick #1 and async lights Tick #2 (Online)
+      await tester.enterText(find.byKey(const ValueKey('target_peer_input')), peerId);
+      await tester.pump();
+      expect(ctrl.target.tick1ValidStructure, isTrue);
+
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(ctrl.target.tick2Online, isTrue);
+
+      // 5. Connect button connects to verified numeric ID
+      await tester.tap(find.byKey(const ValueKey('target_connect_btn')));
+      await tester.pump();
+      expect(connectedId, peerId);
+
+      // 6. Signing in reveals user's 3-word alias immediately
+      ctrl.setAuthenticatedUser(
+        token: 'tok-123',
+        name: 'برزین',
+        email: 'barzin@example.com',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('سیب دریا باران'), findsOneWidget);
+      expect(find.byKey(const ValueKey('copy_my_alias_btn')), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'InjaMainWindow enforces Privacy-by-Default, Mic confirmation, Webcam hardware detection, and auto-reset',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1100, 760);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final ctrl = InjaAppController(
+        myNumericId: valid10DigitId('253270964'),
+        hasCameraHardware: false,
+      );
+      addTearDown(ctrl.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: InjaTheme.build(Brightness.light),
+          home: Scaffold(body: InjaMainWindow(controller: ctrl)),
+        ),
+      );
+
+      // Defaults: Speaker OFF, Mic OFF, Webcam OFF, Clipboard ON
+      expect(ctrl.speakerEnabled, isFalse);
+      expect(ctrl.micEnabled, isFalse);
+      expect(ctrl.webcamEnabled, isFalse);
+      expect(ctrl.clipboardEnabled, isTrue);
+
+      // Clicking Webcam when no camera hardware exists displays localized warning and stays OFF
+      await tester.tap(find.byKey(const ValueKey('privacy_webcam_btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('دوربینی روی این سیستم شناسایی نشد'), findsOneWidget);
+      expect(ctrl.webcamEnabled, isFalse);
+
+      // Clicking Mic opens confirmation dialog; confirming enables Mic
+      await tester.tap(find.byKey(const ValueKey('privacy_mic_btn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('privacy_confirm_mic_yes')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('privacy_confirm_mic_yes')));
+      await tester.pumpAndSettle();
+      expect(ctrl.micEnabled, isTrue);
+
+      // Enabling Speaker + ending remote session auto-resets media controls to OFF
+      await tester.tap(find.byKey(const ValueKey('privacy_speaker_btn')));
+      await tester.pump();
+      expect(ctrl.speakerEnabled, isTrue);
+
+      ctrl.resetMediaPrivacyOnSessionEnd();
+      await tester.pump();
+      expect(ctrl.speakerEnabled, isFalse);
+      expect(ctrl.micEnabled, isFalse);
+      expect(ctrl.webcamEnabled, isFalse);
+    },
+  );
+
+  testWidgets(
+    'InjaMainWindow supports 4 window controls, 4 bottom tabs, guest alias masking, desktop shortcuts, Settings, and Updater',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1100, 760);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final myId = valid10DigitId('253270964');
+      final otherMyDeviceId = valid10DigitId('349812746');
+      final guestPeerId = valid10DigitId('617283945');
+
+      var hidToTray = false;
+      var exitedFully = false;
+      var restarted = false;
+      InjaPeerItem? shortcutPeer;
+
+      final ctrl = InjaAppController(
+        myNumericId: myId,
+        isLoggedIn: true,
+        userName: 'کاربر تست',
+        recentPeers: [
+          InjaPeerItem(
+            numericId: guestPeerId,
+            formattedId: formatGroupedNumericId(guestPeerId),
+            aliasPhraseFa: 'باید مخفی بماند',
+            isGuest: true,
+            isOnline: true,
+          ),
+        ],
+        accountDevices: [
+          // Current machine — MUST be filtered out of My Devices tab
+          InjaPeerItem(
+            numericId: myId,
+            formattedId: formatGroupedNumericId(myId),
+            customName: 'همین کامپیوتر فعلی',
+            isOnline: true,
+          ),
+          // Another account machine — MUST be shown
+          InjaPeerItem(
+            numericId: otherMyDeviceId,
+            formattedId: formatGroupedNumericId(otherMyDeviceId),
+            customName: 'لپ‌تاپ دفتر',
+            aliasPhraseFa: 'آسمان آبی روشن',
+            isOnline: true,
+          ),
+        ],
+        updateInfo: const InjaUpdateInfo(
+          displayVersion: '1.1',
+          fileVersion: '1.1.0.0',
+          downloadUrl: 'https://dl.injadesk.com/windows/InjaDesk-Setup-v1.1-x64.exe',
+          portableDownloadUrl: '',
+          sha256: '',
+          changelogFa: 'بهبود موتور کیفیت هوشمند',
+          changelogEn: 'Improved smart quality engine',
+          forceUpdate: false,
+        ),
+        onHideToTray: () => hidToTray = true,
+        onFullExit: () async => exitedFully = true,
+        onCleanRestart: () async => restarted = true,
+        onCreateDesktopShortcut: (p) async => shortcutPeer = p,
+      );
+      addTearDown(ctrl.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: InjaTheme.build(Brightness.light),
+          home: Scaffold(body: InjaMainWindow(controller: ctrl)),
+        ),
+      );
+
+      // 1. Recent tab strictly hides guest's 3-word alias
+      expect(find.text('باید مخفی بماند'), findsNothing);
+      expect(find.text(formatGroupedNumericId(guestPeerId)), findsWidgets);
+
+      // 2. Starring a peer opens Favorite dialog -> custom name + desktop shortcut checkbox
+      await tester.tap(find.byKey(ValueKey('peer_star_$guestPeerId')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.enterText(
+        find.byKey(const ValueKey('favorite_name_input')),
+        'سیستم حسابداری',
+      );
+      await tester.tap(find.byKey(const ValueKey('favorite_shortcut_checkbox')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('favorite_save_btn')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(shortcutPeer?.numericId, guestPeerId);
+      expect(shortcutPeer?.customName, 'سیستم حسابداری');
+
+      // 3. My Devices tab excludes current machine and shows other linked device
+      await tester.tap(find.byKey(const ValueKey('bottom_tab_myDevices')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('همین کامپیوتر فعلی'), findsNothing);
+      expect(find.text('لپ‌تاپ دفتر'), findsOneWidget);
+
+      // 4. Close-to-Tray hides immediately with zero dialogs
+      await tester.tap(find.byKey(const ValueKey('win_ctrl_close_to_tray')));
+      await tester.pump();
+      expect(hidToTray, isTrue);
+
+      // 5. Full Exit opens confirmation dialog and triggers exit only after confirmation
+      await tester.tap(find.byKey(const ValueKey('win_ctrl_full_exit')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(exitedFully, isFalse);
+      await tester.tap(find.byKey(const ValueKey('confirm_full_exit_btn')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(exitedFully, isTrue);
+
+      // 6. Clean Restart triggers restart callback
+      await tester.tap(find.byKey(const ValueKey('win_ctrl_restart')));
+      await tester.pump();
+      expect(restarted, isTrue);
+
+      // 7. Footer version badge shows update available and opens Changelog modal
+      await tester.tap(find.byKey(const ValueKey('footer_version_badge')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.textContaining('بهبود موتور کیفیت هوشمند'), findsOneWidget);
+      await tester.tap(find.text('بستن'));
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // 8. In-window Settings opens smoothly with Advanced Settings toggle
+      await tester.tap(find.byKey(const ValueKey('header_settings_btn')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('تنظیمات اینجادسک'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('settings_back_btn')));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const ValueKey('target_peer_input')), findsOneWidget);
+    },
+  );
+}

@@ -40,12 +40,28 @@ fn make_tray() -> hbb_common::ResultType<()> {
         return Ok(());
     }
 
-    let icon;
+    let icon: &[u8];
     #[cfg(target_os = "macos")]
     {
         icon = include_bytes!("../res/mac-tray-dark-x2.png"); // use as template, so color is not important
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        let light_taskbar = {
+            use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+            RegKey::predef(HKEY_CURRENT_USER)
+                .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+                .and_then(|k| k.get_value::<u32, _>("SystemUsesLightTheme"))
+                .map(|v| v == 1)
+                .unwrap_or(false)
+        };
+        icon = if light_taskbar {
+            include_bytes!("../res/tray-icon-light.ico")
+        } else {
+            include_bytes!("../res/tray-icon-dark.ico")
+        };
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         icon = include_bytes!("../res/tray-icon.ico");
     }
@@ -67,18 +83,35 @@ fn make_tray() -> hbb_common::ResultType<()> {
     let hide_stop_service = crate::ui_interface::get_builtin_option(
         keys::OPTION_HIDE_STOP_SERVICE,
     ) == "Y";
-    // The tray icon is only shown when the service is running, so we don't need to check
-    // the `stop-service` option here.
+    let is_fa = hbb_common::config::LocalConfig::get_option("lang") != "en";
+    // Spec §7.5: Active Chat prominent at the top, Open inJaDesk, separator, Full Exit & Stop at bottom.
+    let chat_label = if is_fa {
+        "💬 چت نشست فعال (Active Chat)"
+    } else {
+        "💬 Active Session Chat"
+    };
+    let open_label = if is_fa {
+        "باز کردن اینجادسک"
+    } else {
+        "Open inJaDesk"
+    };
+    let quit_label = if is_fa {
+        "خروج کامل / Full Exit & Stop"
+    } else {
+        "Full Exit & Stop"
+    };
+    let chat_i = MenuItem::new(chat_label, true, None);
+    let open_i = MenuItem::new(open_label, true, None);
+    let sep_i = tray_icon::menu::PredefinedMenuItem::separator();
     let quit_i = if !hide_stop_service {
-        Some(MenuItem::new(translate("Stop service".to_owned()), true, None))
+        Some(MenuItem::new(quit_label, true, None))
     } else {
         None
     };
-    let open_i = MenuItem::new(translate("Open".to_owned()), true, None);
     if let Some(quit_i) = &quit_i {
-        tray_menu.append_items(&[&open_i, quit_i]).ok();
+        tray_menu.append_items(&[&chat_i, &open_i, &sep_i, quit_i]).ok();
     } else {
-        tray_menu.append_items(&[&open_i]).ok();
+        tray_menu.append_items(&[&chat_i, &open_i]).ok();
     }
     let tooltip = |count: usize| {
         if count == 0 {
@@ -97,6 +130,8 @@ fn make_tray() -> hbb_common::ResultType<()> {
         }
     };
     let mut _tray_icon: Arc<Mutex<Option<TrayIcon>>> = Default::default();
+    #[cfg(windows)]
+    let mut active_controlled_sessions: usize = 0;
 
     let menu_channel = MenuEvent::receiver();
     let tray_channel = TrayEvent::receiver();
@@ -188,17 +223,19 @@ fn make_tray() -> hbb_common::ResultType<()> {
         }
 
         if let Ok(event) = menu_channel.try_recv() {
-            if let Some(quit_i) = &quit_i {
-                if event.id == quit_i.id() {
-                    /* failed in windows, seems no permission to check system process
-                    if !crate::check_process("--server", false) {
-                        *control_flow = ControlFlow::Exit;
-                        return;
+            if event.id == chat_i.id() {
+                #[cfg(windows)]
+                {
+                    if active_controlled_sessions > 0 {
+                        crate::run_me(vec!["--cm"]).ok();
+                    } else {
+                        open_func();
                     }
-                    */
-                    // Remove the icon first: on success `uninstall_service()` ends
-                    // this process with `std::process::exit`, which skips the
-                    // destructor that would remove it, leaving a ghost icon behind.
+                }
+                #[cfg(not(windows))]
+                open_func();
+            } else if let Some(quit_i) = &quit_i {
+                if event.id == quit_i.id() {
                     #[cfg(windows)]
                     let _ = _tray_icon
                         .lock()
@@ -208,8 +245,6 @@ fn make_tray() -> hbb_common::ResultType<()> {
                     if !crate::platform::uninstall_service(false, false) {
                         *control_flow = ControlFlow::Exit;
                     }
-                    // Still alive, so stopping the service failed or was cancelled
-                    // in the UAC prompt. Show the icon again.
                     #[cfg(windows)]
                     let _ = _tray_icon
                         .lock()
@@ -227,6 +262,18 @@ fn make_tray() -> hbb_common::ResultType<()> {
         if let Ok(_event) = tray_channel.try_recv() {
             #[cfg(target_os = "windows")]
             match _event {
+                TrayEvent::DoubleClick {
+                    button: tray_icon::MouseButton::Left,
+                    ..
+                } => {
+                    // Spec §7.5: double-clicking tray during active incoming session opens chat directly.
+                    if active_controlled_sessions > 0 {
+                        crate::run_me(vec!["--cm"]).ok();
+                    } else {
+                        open_func();
+                    }
+                    last_click = std::time::Instant::now();
+                }
                 TrayEvent::Click {
                     button,
                     button_state,
@@ -235,7 +282,7 @@ fn make_tray() -> hbb_common::ResultType<()> {
                     if button == tray_icon::MouseButton::Left
                         && button_state == tray_icon::MouseButtonState::Up
                     {
-                        if last_click.elapsed() < std::time::Duration::from_secs(1) {
+                        if last_click.elapsed() < std::time::Duration::from_millis(450) {
                             return;
                         }
                         open_func();
@@ -250,6 +297,7 @@ fn make_tray() -> hbb_common::ResultType<()> {
         if let Ok(data) = ipc_receiver.try_recv() {
             match data {
                 Data::ControlledSessionCount(count) => {
+                    active_controlled_sessions = count;
                     _tray_icon
                         .lock()
                         .unwrap()

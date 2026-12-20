@@ -1,0 +1,1712 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_hbb/injadesk/i18n/inja_strings.dart';
+import 'package:flutter_hbb/injadesk/services/inja_api_service.dart';
+import 'package:flutter_hbb/injadesk/settings/inja_settings_view.dart';
+import 'package:flutter_hbb/injadesk/state/inja_app_controller.dart';
+import 'package:flutter_hbb/injadesk/theme/inja_theme.dart';
+import 'package:flutter_hbb/injadesk/utils/damm.dart';
+import 'package:flutter_hbb/injadesk/version.dart';
+import 'package:flutter_hbb/injadesk/widgets/inja_window_controls.dart';
+
+/// Main Desktop Window UI for inJaDesk (INJADESK-SPEC-V1 §7):
+/// - Balanced, non-maximizable soft pastel-glass window (Light default + Dark toggle)
+/// - 4 custom window controls (Close-to-Tray arrow-X, Minimize, Pastel Red Exit, Pastel Green Restart)
+/// - Strict visual separation of My Device ID Card vs Target Connection Box (Dual Checkmarks + Smart Caret)
+/// - 4 prominent Privacy-by-Default toggles + Security & Privacy Shield button
+/// - 4 bottom tabs: Recent, Favorites (star dialog + direct desktop shortcut), My Devices, LAN Discovery
+/// - Bottom-right Version Badge (green check / pulsing yellow update dot + Changelog dialog)
+/// - Seamless in-window Settings view
+class InjaMainWindow extends StatefulWidget {
+  final InjaAppController controller;
+  final Widget Function(Widget child)? titleBarWrapper;
+  final VoidCallback? onOpenLoginModal;
+  final Future<void> Function()? onOpenMyPanelSso;
+  final VoidCallback? onOpenLegacyExpertSettings;
+  final Future<String?> Function(String currentDir)? onPickDirectory;
+  final Future<void> Function(InjaUpdateInfo info)? onStartAutoUpdate;
+  final bool showWindowControls;
+
+  const InjaMainWindow({
+    super.key,
+    required this.controller,
+    this.titleBarWrapper,
+    this.onOpenLoginModal,
+    this.onOpenMyPanelSso,
+    this.onOpenLegacyExpertSettings,
+    this.onPickDirectory,
+    this.onStartAutoUpdate,
+    this.showWindowControls = true,
+  });
+
+  @override
+  State<InjaMainWindow> createState() => _InjaMainWindowState();
+}
+
+class _InjaMainWindowState extends State<InjaMainWindow>
+    with SingleTickerProviderStateMixin {
+  final TextEditingController _targetCtrl = TextEditingController();
+  late final AnimationController _pulseCtrl;
+
+  InjaAppController get c => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1100),
+    );
+    _syncPulseAnimation();
+    c.addListener(_syncPulseAnimation);
+  }
+
+  void _syncPulseAnimation() {
+    if (c.hasUpdateAvailable) {
+      if (!_pulseCtrl.isAnimating) {
+        _pulseCtrl.repeat(reverse: true);
+      }
+    } else if (_pulseCtrl.isAnimating) {
+      _pulseCtrl.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    c.removeListener(_syncPulseAnimation);
+    _pulseCtrl.dispose();
+    _targetCtrl.dispose();
+    super.dispose();
+  }
+
+  void _copyWithSnack(BuildContext context, String value, String feedback) {
+    Clipboard.setData(ClipboardData(text: value));
+    final p = InjaTheme.paletteOf(context);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+          backgroundColor: p.violet,
+          content: Text(
+            feedback,
+            style: const TextStyle(
+              fontFamily: InjaTheme.fontFamilyFa,
+              fontSize: 12.5,
+              color: Colors.white,
+            ),
+          ),
+        ),
+      );
+  }
+
+  Future<void> _handlePrivacyToggle(
+    BuildContext context, {
+    required String sensor,
+    required bool currentlyEnabled,
+  }) async {
+    final s = c.strings;
+    final p = InjaTheme.paletteOf(context);
+    final isFa = c.lang == InjaLang.fa;
+
+    if (sensor == 'speaker') {
+      c.setPrivacyControls(speaker: !currentlyEnabled);
+      return;
+    }
+    if (sensor == 'clipboard') {
+      c.setPrivacyControls(clipboard: !currentlyEnabled);
+      return;
+    }
+
+    // Webcam hardware check before enabling (Spec §7.3)
+    if (sensor == 'webcam' && !currentlyEnabled && !c.hasCameraHardware) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: p.amber,
+            content: Text(
+              s.t('privacy_no_camera'),
+              style: const TextStyle(
+                fontFamily: InjaTheme.fontFamilyFa,
+                fontSize: 12.5,
+                color: Colors.black87,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        );
+      return;
+    }
+
+    // Turning OFF is instant; turning ON Microphone or Webcam requires explicit confirmation
+    if (currentlyEnabled) {
+      if (sensor == 'mic') c.setPrivacyControls(mic: false);
+      if (sensor == 'webcam') c.setPrivacyControls(webcam: false);
+      return;
+    }
+
+    final confirmMsg =
+        sensor == 'mic' ? s.t('privacy_confirm_mic') : s.t('privacy_confirm_webcam');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: s.direction,
+        child: AlertDialog(
+          backgroundColor: p.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+            side: BorderSide(color: p.violet.withOpacity(0.4)),
+          ),
+          title: Row(
+            children: [
+              Icon(
+                sensor == 'mic' ? Icons.mic_rounded : Icons.videocam_rounded,
+                color: p.violet,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  s.t('privacy_confirm_title'),
+                  style: TextStyle(
+                    fontFamily: InjaTheme.fontFamilyFa,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w800,
+                    color: p.fg,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: Text(
+            confirmMsg,
+            style: TextStyle(
+              fontFamily: InjaTheme.fontFamilyFa,
+              fontSize: 13,
+              color: p.fgSecondary,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(isFa ? 'انصراف' : 'Cancel'),
+            ),
+            FilledButton(
+              key: ValueKey('privacy_confirm_${sensor}_yes'),
+              style: FilledButton.styleFrom(backgroundColor: p.violet),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(isFa ? 'بله، فعال شود' : 'Enable'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok == true) {
+      if (sensor == 'mic') c.setPrivacyControls(mic: true);
+      if (sensor == 'webcam') c.setPrivacyControls(webcam: true);
+    }
+  }
+
+  Future<void> _showFavoriteDialog(BuildContext context, InjaPeerItem peer) async {
+    final s = c.strings;
+    final p = InjaTheme.paletteOf(context);
+    final result = await showDialog<({String name, bool createShortcut})>(
+      context: context,
+      builder: (_) => _FavoritePeerDialog(
+        peer: peer,
+        strings: s,
+        palette: p,
+        isFa: c.lang == InjaLang.fa,
+      ),
+    );
+    if (result != null) {
+      c.addOrUpdateFavorite(
+        peer,
+        customName: result.name.isNotEmpty ? result.name : peer.smartTitle,
+        createDesktopShortcut: result.createShortcut,
+      );
+    }
+  }
+
+  void _showChangelogDialog(BuildContext context) {
+    final s = c.strings;
+    final p = InjaTheme.paletteOf(context);
+    final isFa = c.lang == InjaLang.fa;
+    final info = c.updateInfo;
+    final hasUpdate = c.hasUpdateAvailable;
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: s.direction,
+        child: AlertDialog(
+          backgroundColor: p.surface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Row(
+            children: [
+              Icon(
+                hasUpdate ? Icons.system_update_alt_rounded : Icons.verified_rounded,
+                color: hasUpdate ? p.amber : p.emerald,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  hasUpdate
+                      ? (isFa
+                          ? 'نسخه جدید ${info?.displayVersion} آماده است'
+                          : 'Version ${info?.displayVersion} Available')
+                      : (isFa
+                          ? 'اینجادسک شما کاملاً به‌روز است (نسخه $kInjaDeskDisplayVersion)'
+                          : 'inJaDesk is up to date (Version $kInjaDeskDisplayVersion)'),
+                  style: TextStyle(
+                    fontFamily: InjaTheme.fontFamilyFa,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w800,
+                    color: p.fg,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  hasUpdate
+                      ? (isFa
+                          ? (info?.changelogFa.isNotEmpty == true
+                              ? info!.changelogFa
+                              : 'بهبود پایداری، سرعت اتصال ایران و امنیت نشست‌ها.')
+                          : (info?.changelogEn.isNotEmpty == true
+                              ? info!.changelogEn
+                              : 'Improved stability, connection speed, and security.'))
+                      : (isFa
+                          ? 'نسخه داخلی: $kInjaDeskBinaryVersion\nتمامی سرویس‌های امنیتی و شبکه اختصاصی ایران فعال هستند.'
+                          : 'Build: $kInjaDeskBinaryVersion\nAll security and high-speed relay optimizations are active.'),
+                  style: TextStyle(
+                    fontFamily: InjaTheme.fontFamilyFa,
+                    fontSize: 12.5,
+                    height: 1.7,
+                    color: p.fgSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(isFa ? 'بستن' : 'Close'),
+            ),
+            if (hasUpdate && info != null)
+              FilledButton.icon(
+                key: const ValueKey('update_now_btn'),
+                style: FilledButton.styleFrom(backgroundColor: p.violet),
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  widget.onStartAutoUpdate?.call(info);
+                },
+                icon: const Icon(Icons.download_rounded, size: 17),
+                label: Text(s.t('update_now')),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _triggerConnect() {
+    final v = c.target;
+    if (!v.canConnect) return;
+    final targetId = v.resolvedNumericId ?? normalizeNumericId(v.rawInput);
+    if (targetId.isEmpty) return;
+    c.onConnectPeer?.call(
+      targetId,
+      displayTitle: v.resolvedDisplayHint ?? v.rawInput.trim(),
+      viewOnly: false,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: c,
+      builder: (context, _) {
+        final s = c.strings;
+        final p = c.isDark ? InjaPalette.dark : InjaPalette.light;
+        return AnimatedTheme(
+          duration: InjaTheme.themeTransitionDuration,
+          data: InjaTheme.build(c.isDark ? Brightness.dark : Brightness.light),
+          child: Directionality(
+            textDirection: s.direction,
+            child: Container(
+              decoration: BoxDecoration(
+                gradient: p.canvasGradient,
+                border: Border.all(color: p.border, width: 1),
+              ),
+              child: Column(
+                children: [
+                  _buildHeaderBar(context, p, s),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 6, 18, 8),
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        child: c.viewMode == InjaMainViewMode.settings
+                            ? InjaSettingsView(
+                                key: const ValueKey('view_settings'),
+                                controller: c,
+                                onBack: () => c.setViewMode(InjaMainViewMode.home),
+                                onPickDirectory: widget.onPickDirectory,
+                                onOpenLegacyExpertSettings:
+                                    widget.onOpenLegacyExpertSettings,
+                              )
+                            : _buildHomeBody(context, p, s),
+                      ),
+                    ),
+                  ),
+                  _buildFooterBar(context, p, s),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildHeaderBar(BuildContext context, InjaPalette p, InjaStrings s) {
+    final isFa = c.lang == InjaLang.fa;
+    final bar = Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+      child: Row(
+        children: [
+          // Clickable brand logo -> opens https://injadesk.com (Spec §7.1)
+          InkWell(
+            key: const ValueKey('brand_logo_link'),
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => c.onOpenExternalUrl?.call(kInjaDeskWebUrl),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: p.surface,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: p.border),
+                  ),
+                  child: Image.asset(
+                    'assets/injadesk/app_icon.png',
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, __, ___) =>
+                        Icon(Icons.desktop_windows_rounded, size: 20, color: p.violet),
+                  ),
+                ),
+                const SizedBox(width: 9),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          isFa ? kInjaDeskAppNameFa : kInjaDeskAppNameEn,
+                          style: TextStyle(
+                            fontFamily: InjaTheme.fontFamilyFa,
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                            color: p.fg,
+                          ),
+                        ),
+                        if (c.isPortable) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: p.amberSoft,
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: p.amber.withOpacity(0.5)),
+                            ),
+                            child: Text(
+                              isFa ? 'پرتابل' : 'Portable',
+                              style: TextStyle(
+                                fontFamily: InjaTheme.fontFamilyFa,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: p.amber,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+
+          const Spacer(),
+
+          // Unified Auth / Profile Menu (Spec §6 — strictly disabled in Portable edition)
+          if (!c.isPortable) _buildAuthButton(context, p, s),
+          const SizedBox(width: 8),
+
+          // Language Switch (FA / EN)
+          Tooltip(
+            message: isFa ? 'Switch to English' : 'تغییر به فارسی',
+            child: OutlinedButton(
+              key: const ValueKey('header_lang_toggle'),
+              onPressed: c.toggleLang,
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(44, 32),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                side: BorderSide(color: p.borderStrong),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              child: Text(
+                isFa ? 'EN' : 'FA',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  color: p.fg,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+
+          // Light / Dark Theme Toggle
+          Tooltip(
+            message: c.isDark
+                ? (isFa ? 'تم روشن' : 'Light Mode')
+                : (isFa ? 'تم تیره' : 'Dark Mode'),
+            child: IconButton(
+              key: const ValueKey('header_theme_toggle'),
+              onPressed: c.toggleTheme,
+              constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+              padding: EdgeInsets.zero,
+              style: IconButton.styleFrom(
+                backgroundColor: p.surfaceGlass,
+                side: BorderSide(color: p.border),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              icon: Icon(
+                c.isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+                size: 16,
+                color: c.isDark ? p.amber : p.indigo,
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+
+          // In-Window Settings Gear
+          Tooltip(
+            message: isFa ? 'تنظیمات' : 'Settings',
+            child: IconButton(
+              key: const ValueKey('header_settings_btn'),
+              onPressed: () => c.setViewMode(
+                c.viewMode == InjaMainViewMode.settings
+                    ? InjaMainViewMode.home
+                    : InjaMainViewMode.settings,
+              ),
+              constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+              padding: EdgeInsets.zero,
+              style: IconButton.styleFrom(
+                backgroundColor: c.viewMode == InjaMainViewMode.settings
+                    ? p.violetSoft
+                    : p.surfaceGlass,
+                side: BorderSide(
+                  color: c.viewMode == InjaMainViewMode.settings ? p.violet : p.border,
+                ),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              icon: Icon(
+                Icons.settings_rounded,
+                size: 17,
+                color: c.viewMode == InjaMainViewMode.settings ? p.violet : p.fgSecondary,
+              ),
+            ),
+          ),
+
+          if (widget.showWindowControls) ...[
+            const SizedBox(width: 10),
+            Container(width: 1, height: 22, color: p.border),
+            const SizedBox(width: 10),
+            InjaWindowControlsBar(
+              strings: s,
+              palette: p,
+              onCloseToTray: () => c.onHideToTray?.call(),
+              onMinimize: () => c.onMinimizeWindow?.call(),
+              onFullExitConfirmed: () async => await c.onFullExit?.call(),
+              onCleanRestart: () async => await c.onCleanRestart?.call(),
+            ),
+          ],
+        ],
+      ),
+    );
+    return (widget.titleBarWrapper ?? (Widget w) => w)(bar);
+  }
+
+  Widget _buildAuthButton(BuildContext context, InjaPalette p, InjaStrings s) {
+    if (!c.isLoggedIn) {
+      return FilledButton.icon(
+        key: const ValueKey('header_login_btn'),
+        onPressed: widget.onOpenLoginModal,
+        style: FilledButton.styleFrom(
+          backgroundColor: p.violetSoft,
+          foregroundColor: p.violet,
+          elevation: 0,
+          minimumSize: const Size(0, 32),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+            side: BorderSide(color: p.violet.withOpacity(0.35)),
+          ),
+        ),
+        icon: const Icon(Icons.person_outline_rounded, size: 16),
+        label: Text(
+          s.t('login_register'),
+          style: const TextStyle(
+            fontFamily: InjaTheme.fontFamilyFa,
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      );
+    }
+
+    return PopupMenuButton<String>(
+      key: const ValueKey('header_profile_menu'),
+      offset: const Offset(0, 38),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      color: p.surface,
+      onSelected: (value) async {
+        if (value == 'panel') {
+          await widget.onOpenMyPanelSso?.call();
+        } else if (value == 'logout') {
+          c.signOut();
+        }
+      },
+      itemBuilder: (_) => [
+        PopupMenuItem<String>(
+          value: 'panel',
+          child: Row(
+            children: [
+              Icon(Icons.open_in_new_rounded, size: 16, color: p.violet),
+              const SizedBox(width: 8),
+              Text(s.t('my_panel')),
+            ],
+          ),
+        ),
+        const PopupMenuDivider(),
+        PopupMenuItem<String>(
+          value: 'logout',
+          child: Row(
+            children: [
+              Icon(Icons.logout_rounded, size: 16, color: p.coral),
+              const SizedBox(width: 8),
+              Text(s.t('logout'), style: TextStyle(color: p.coral)),
+            ],
+          ),
+        ),
+      ],
+      child: Container(
+        height: 32,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: p.emeraldSoft,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: p.emerald.withOpacity(0.45)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.verified_user_rounded, size: 15, color: p.emerald),
+            const SizedBox(width: 6),
+            Text(
+              (c.userName != null && c.userName!.isNotEmpty)
+                  ? c.userName!
+                  : (c.userEmail ?? s.t('my_panel')),
+              style: TextStyle(
+                fontFamily: InjaTheme.fontFamilyFa,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: p.fg,
+              ),
+            ),
+            const SizedBox(width: 4),
+            Icon(Icons.arrow_drop_down_rounded, size: 18, color: p.fgMuted),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHomeBody(BuildContext context, InjaPalette p, InjaStrings s) {
+    return Column(
+      key: const ValueKey('view_home'),
+      children: [
+        // TOP ROW: Strict visual separation of My Device ID Card (42%) vs Target Input Card (58%)
+        SizedBox(
+          height: 228,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(flex: 42, child: _buildMyIdentityCard(context, p, s)),
+              const SizedBox(width: 14),
+              Expanded(flex: 58, child: _buildTargetConnectCard(context, p, s)),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // MIDDLE STRIP: 4 Prominent Privacy-by-Default Toggles + Security Shield Button
+        _buildPrivacyAndShieldStrip(context, p, s),
+        const SizedBox(height: 12),
+
+        // BOTTOM AREA: 4 Tabs (Recent, Favorites, My Devices, LAN Discovery)
+        Expanded(child: _buildBottomTabsCard(context, p, s)),
+      ],
+    );
+  }
+
+  /// My Device ID Card (Compact, calm, selectable ID, conditional alias, readable password).
+  Widget _buildMyIdentityCard(BuildContext context, InjaPalette p, InjaStrings s) {
+    final isFa = c.lang == InjaLang.fa;
+    final formattedId = c.myFormattedId.isNotEmpty ? c.myFormattedId : '— — — — —';
+    final visibleAlias = c.myVisibleAliasPhrase;
+
+    return InjaTheme.glassCard(
+      palette: p,
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.computer_rounded, size: 16, color: p.indigo),
+              const SizedBox(width: 6),
+              Text(
+                s.t('my_id_card_title'),
+                style: TextStyle(
+                  fontFamily: InjaTheme.fontFamilyFa,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: p.fgMuted,
+                ),
+              ),
+              const Spacer(),
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  color: c.serviceReady ? p.emerald : p.amber,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+
+          // 10-digit ID in 2-digit groups + dedicated Copy ID button
+          Row(
+            children: [
+              Expanded(
+                child: Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: SelectableText(
+                    formattedId,
+                    key: const ValueKey('my_id_value'),
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 20,
+                      letterSpacing: 0.6,
+                      fontWeight: FontWeight.w800,
+                      color: p.fg,
+                    ),
+                  ),
+                ),
+              ),
+              IconButton(
+                key: const ValueKey('copy_my_id_btn'),
+                tooltip: s.t('copy_code'),
+                onPressed: c.myNumericId.isEmpty
+                    ? null
+                    : () => _copyWithSnack(
+                          context,
+                          formattedId,
+                          isFa ? 'کد ۱۰ رقمی کپی شد' : '10-digit ID copied',
+                        ),
+                constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+                padding: EdgeInsets.zero,
+                style: IconButton.styleFrom(
+                  backgroundColor: p.bgSubtle,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+                icon: Icon(Icons.copy_rounded, size: 15, color: p.indigo),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+
+          // 3-word Persian alias (ONLY when signed in and non-portable) OR Login prompt
+          if (visibleAlias != null && visibleAlias.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: p.violetSoft,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SelectableText(
+                      visibleAlias,
+                      key: const ValueKey('my_alias_value'),
+                      style: TextStyle(
+                        fontFamily: InjaTheme.fontFamilyFa,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: p.violet,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    key: const ValueKey('copy_my_alias_btn'),
+                    tooltip: s.t('copy_alias'),
+                    onPressed: () => _copyWithSnack(
+                      context,
+                      visibleAlias,
+                      isFa ? 'عبارت سه‌کلمه‌ای کپی شد' : '3-word phrase copied',
+                    ),
+                    constraints: const BoxConstraints.tightFor(width: 26, height: 26),
+                    padding: EdgeInsets.zero,
+                    icon: Icon(Icons.copy_all_rounded, size: 15, color: p.violet),
+                  ),
+                ],
+              ),
+            )
+          else
+            InkWell(
+              key: const ValueKey('guest_alias_login_prompt'),
+              borderRadius: BorderRadius.circular(8),
+              onTap: c.isPortable ? null : widget.onOpenLoginModal,
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: p.bgSubtle,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: p.border),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.lock_outline_rounded, size: 14, color: p.fgMuted),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        c.isPortable
+                            ? (isFa
+                                ? 'حالت پرتابل: شناسه موقت بدون عبارت کلمه‌ای'
+                                : 'Portable mode: ephemeral ID only')
+                            : s.t('login_to_view_alias'),
+                        style: TextStyle(
+                          fontFamily: InjaTheme.fontFamilyFa,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: c.isPortable ? p.fgMuted : p.indigo,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+          const SizedBox(height: 8),
+
+          // Readable 10-char Temporary Password (`HM128 - GR569`)
+          Row(
+            children: [
+              Icon(Icons.key_rounded, size: 14, color: p.fgMuted),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: SelectableText(
+                    c.myTempPassword,
+                    key: const ValueKey('my_password_value'),
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: p.fgSecondary,
+                    ),
+                  ),
+                ),
+              ),
+              IconButton(
+                key: const ValueKey('refresh_password_btn'),
+                tooltip: isFa ? 'تولید رمز جدید' : 'Regenerate password',
+                onPressed: () => c.refreshTempPassword(),
+                constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+                padding: EdgeInsets.zero,
+                icon: Icon(Icons.autorenew_rounded, size: 15, color: p.fgMuted),
+              ),
+              IconButton(
+                key: const ValueKey('copy_my_password_btn'),
+                tooltip: s.t('copy_password'),
+                onPressed: () => _copyWithSnack(
+                  context,
+                  c.myTempPassword,
+                  isFa ? 'رمز اتصال کپی شد' : 'Password copied',
+                ),
+                constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+                padding: EdgeInsets.zero,
+                icon: Icon(Icons.copy_rounded, size: 14, color: p.fgMuted),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Larger, elevated Target Connection Box with Smart RTL/LTR Caret & Dual Checkmarks (Spec §7.2).
+  Widget _buildTargetConnectCard(BuildContext context, InjaPalette p, InjaStrings s) {
+    final v = c.target;
+    final inputDir = detectSmartInputDirection(
+      _targetCtrl.text,
+      defaultIsRtl: c.lang == InjaLang.fa,
+    );
+
+    return InjaTheme.glassCard(
+      palette: p,
+      highlighted: true,
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.rocket_launch_rounded, size: 18, color: p.violet),
+              const SizedBox(width: 7),
+              Text(
+                s.t('target_input_hint'),
+                style: TextStyle(
+                  fontFamily: InjaTheme.fontFamilyFa,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w800,
+                  color: p.fg,
+                ),
+              ),
+              const Spacer(),
+              // Dual Checkmark Status Indicator (Tick #1 Damm/format, Tick #2 Online)
+              _buildDualCheckmarks(p, s, v),
+            ],
+          ),
+          const SizedBox(height: 10),
+
+          // Larger Target Input Field — ALWAYS empty on startup, NO copy button, Smart RTL/LTR Caret
+          Row(
+            children: [
+              Expanded(
+                child: Directionality(
+                  textDirection: inputDir,
+                  child: TextField(
+                    key: const ValueKey('target_peer_input'),
+                    controller: _targetCtrl,
+                    onChanged: c.onTargetInputChanged,
+                    onSubmitted: (_) => _triggerConnect(),
+                    cursorColor: p.violet,
+                    cursorWidth: 2.6,
+                    style: TextStyle(
+                      fontFamily: InjaTheme.fontFamilyFa,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      color: p.fg,
+                    ),
+                    decoration: InputDecoration(
+                      hintText: s.t('target_input_placeholder'),
+                      hintStyle: TextStyle(
+                        fontFamily: InjaTheme.fontFamilyFa,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w500,
+                        color: p.fgMuted,
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 14,
+                      ),
+                      suffixIcon: _targetCtrl.text.isNotEmpty
+                          ? IconButton(
+                              onPressed: () {
+                                _targetCtrl.clear();
+                                c.onTargetInputChanged('');
+                              },
+                              icon: Icon(Icons.clear_rounded, size: 17, color: p.fgMuted),
+                            )
+                          : null,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              SizedBox(
+                height: 50,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: v.canConnect ? p.brandGradient : null,
+                    color: v.canConnect ? null : p.bgSubtle,
+                    borderRadius: BorderRadius.circular(14),
+                    boxShadow: v.canConnect
+                        ? [
+                            BoxShadow(
+                              color: p.violet.withOpacity(0.28),
+                              blurRadius: 14,
+                              offset: const Offset(0, 4),
+                            ),
+                          ]
+                        : null,
+                  ),
+                  child: ElevatedButton.icon(
+                    key: const ValueKey('target_connect_btn'),
+                    onPressed: v.canConnect ? _triggerConnect : null,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.transparent,
+                      disabledBackgroundColor: Colors.transparent,
+                      shadowColor: Colors.transparent,
+                      foregroundColor: Colors.white,
+                      disabledForegroundColor: p.fgMuted,
+                      padding: const EdgeInsets.symmetric(horizontal: 18),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 22),
+                    label: Text(
+                      s.t('connect_btn'),
+                      style: const TextStyle(
+                        fontFamily: InjaTheme.fontFamilyFa,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 8),
+          // Status helper subtitle
+          Text(
+            _targetStatusSubtitle(s, v),
+            style: TextStyle(
+              fontFamily: InjaTheme.fontFamilyFa,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: v.tick2Online
+                  ? p.emerald
+                  : v.tick1ValidStructure
+                      ? p.indigo
+                      : v.kind == TargetInputKind.numericInvalid
+                          ? p.coral
+                          : p.fgMuted,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDualCheckmarks(
+    InjaPalette p,
+    InjaStrings s,
+    InjaTargetVerification v,
+  ) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Tooltip(
+          message: s.t('tick_valid_code'),
+          child: Icon(
+            Icons.check_circle_rounded,
+            key: const ValueKey('target_tick_1'),
+            size: 18,
+            color: v.tick1ValidStructure ? p.emerald : p.borderStrong,
+          ),
+        ),
+        const SizedBox(width: 4),
+        Tooltip(
+          message: s.t('tick_peer_online'),
+          child: v.tick2CheckingOnline
+              ? SizedBox(
+                  width: 15,
+                  height: 15,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: p.indigo,
+                  ),
+                )
+              : Icon(
+                  Icons.done_all_rounded,
+                  key: const ValueKey('target_tick_2'),
+                  size: 19,
+                  color: v.tick2Online ? p.emerald : p.borderStrong,
+                ),
+        ),
+      ],
+    );
+  }
+
+  String _targetStatusSubtitle(InjaStrings s, InjaTargetVerification v) {
+    final isFa = c.lang == InjaLang.fa;
+    if (v.kind == TargetInputKind.empty) {
+      return isFa
+          ? 'کد ۱۰ رقمی (مثلاً 25 32 70 96 43) یا ۳ کلمه فارسی وارد کنید'
+          : 'Enter a 10-digit ID or 3-word Persian phrase to connect';
+    }
+    if (v.kind == TargetInputKind.numericInvalid) {
+      return isFa
+          ? 'کد ۱۰ رقمی واردشده اشتباه تایپ شده است (چک‌سام نامعتبر)'
+          : '10-digit ID checksum is invalid — please check for typos';
+    }
+    if (v.tick2Online) {
+      final hint = v.resolvedDisplayHint;
+      return hint != null && hint.isNotEmpty
+          ? '${s.t('tick_peer_online')} • $hint'
+          : s.t('tick_peer_online');
+    }
+    if (v.tick1ValidStructure) {
+      return v.tick2CheckingOnline
+          ? (isFa ? 'در حال بررسی آنلاین بودن دستگاه مقصد...' : 'Checking peer online status...')
+          : s.t('tick_valid_code');
+    }
+    return isFa ? 'در حال تکمیل شناسه مقصد...' : 'Keep typing target ID or 3-word phrase...';
+  }
+
+  /// 4 Prominent Privacy-by-Default Toggles + Security Shield Button (Spec §7.3).
+  Widget _buildPrivacyAndShieldStrip(
+    BuildContext context,
+    InjaPalette p,
+    InjaStrings s,
+  ) {
+    Widget togglePill({
+      required Key key,
+      required IconData onIcon,
+      required IconData offIcon,
+      required String label,
+      required bool active,
+      required VoidCallback onTap,
+    }) {
+      return Expanded(
+        child: Material(
+          color: active ? p.emeraldSoft : p.surfaceGlass,
+          borderRadius: BorderRadius.circular(14),
+          child: InkWell(
+            key: key,
+            borderRadius: BorderRadius.circular(14),
+            onTap: onTap,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: active ? p.emerald.withOpacity(0.55) : p.border,
+                  width: active ? 1.3 : 1.0,
+                ),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    active ? onIcon : offIcon,
+                    size: 18,
+                    color: active ? p.emerald : p.fgMuted,
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      label,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: InjaTheme.fontFamilyFa,
+                        fontSize: 12,
+                        fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                        color: active ? p.fg : p.fgMuted,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      children: [
+        togglePill(
+          key: const ValueKey('privacy_speaker_btn'),
+          onIcon: Icons.volume_up_rounded,
+          offIcon: Icons.volume_off_rounded,
+          label: s.t('privacy_speaker'),
+          active: c.speakerEnabled,
+          onTap: () => _handlePrivacyToggle(
+            context,
+            sensor: 'speaker',
+            currentlyEnabled: c.speakerEnabled,
+          ),
+        ),
+        const SizedBox(width: 8),
+        togglePill(
+          key: const ValueKey('privacy_mic_btn'),
+          onIcon: Icons.mic_rounded,
+          offIcon: Icons.mic_off_rounded,
+          label: s.t('privacy_mic'),
+          active: c.micEnabled,
+          onTap: () => _handlePrivacyToggle(
+            context,
+            sensor: 'mic',
+            currentlyEnabled: c.micEnabled,
+          ),
+        ),
+        const SizedBox(width: 8),
+        togglePill(
+          key: const ValueKey('privacy_webcam_btn'),
+          onIcon: Icons.videocam_rounded,
+          offIcon: Icons.videocam_off_rounded,
+          label: s.t('privacy_webcam'),
+          active: c.webcamEnabled,
+          onTap: () => _handlePrivacyToggle(
+            context,
+            sensor: 'webcam',
+            currentlyEnabled: c.webcamEnabled,
+          ),
+        ),
+        const SizedBox(width: 8),
+        togglePill(
+          key: const ValueKey('privacy_clipboard_btn'),
+          onIcon: Icons.content_paste_rounded,
+          offIcon: Icons.content_paste_off_rounded,
+          label: s.t('privacy_clipboard'),
+          active: c.clipboardEnabled,
+          onTap: () => _handlePrivacyToggle(
+            context,
+            sensor: 'clipboard',
+            currentlyEnabled: c.clipboardEnabled,
+          ),
+        ),
+        const SizedBox(width: 10),
+        // Prominent "Security & Privacy Shield" button (Spec §7.3)
+        FilledButton.icon(
+          key: const ValueKey('privacy_shield_btn'),
+          onPressed: () => c.onOpenExternalUrl?.call(kInjaDeskSecurityUrl),
+          style: FilledButton.styleFrom(
+            backgroundColor: p.violetSoft,
+            foregroundColor: p.violet,
+            elevation: 0,
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(color: p.violet.withOpacity(0.4)),
+            ),
+          ),
+          icon: const Icon(Icons.verified_user_rounded, size: 17),
+          label: Text(
+            s.t('privacy_shield_btn'),
+            style: const TextStyle(
+              fontFamily: InjaTheme.fontFamilyFa,
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 4 Bottom Tabs: Recent, Favorites, My Devices, LAN Discovery (Spec §7.4).
+  Widget _buildBottomTabsCard(BuildContext context, InjaPalette p, InjaStrings s) {
+    final isFa = c.lang == InjaLang.fa;
+    final tabs = [
+      (InjaBottomTab.recent, Icons.history_rounded, s.t('tab_recent')),
+      (InjaBottomTab.favorites, Icons.star_rounded, s.t('tab_favorites')),
+      (InjaBottomTab.myDevices, Icons.devices_rounded, s.t('tab_my_devices')),
+      (InjaBottomTab.lan, Icons.lan_rounded, s.t('tab_lan')),
+    ];
+
+    List<InjaPeerItem> activeList;
+    switch (c.activeTab) {
+      case InjaBottomTab.recent:
+        activeList = c.recentPeers;
+        break;
+      case InjaBottomTab.favorites:
+        activeList = c.favoritePeers;
+        break;
+      case InjaBottomTab.myDevices:
+        activeList = c.accountDevices;
+        break;
+      case InjaBottomTab.lan:
+        activeList = c.lanPeers;
+        break;
+    }
+
+    return InjaTheme.glassCard(
+      palette: p,
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+      child: Column(
+        children: [
+          Row(
+            children: tabs.map((t) {
+              final selected = c.activeTab == t.$1;
+              return Padding(
+                padding: const EdgeInsetsDirectional.only(end: 6),
+                child: InkWell(
+                  key: ValueKey('bottom_tab_${t.$1.name}'),
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => c.setActiveTab(t.$1),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: selected ? p.violetSoft : Colors.transparent,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: selected ? p.violet.withOpacity(0.45) : Colors.transparent,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          t.$2,
+                          size: 15,
+                          color: selected ? p.violet : p.fgMuted,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          t.$3,
+                          style: TextStyle(
+                            fontFamily: InjaTheme.fontFamilyFa,
+                            fontSize: 12,
+                            fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                            color: selected ? p.violet : p.fgMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+          Divider(height: 14, color: p.border),
+          Expanded(
+            child: activeList.isEmpty
+                ? Center(
+                    child: Text(
+                      c.activeTab == InjaBottomTab.myDevices && !c.isLoggedIn
+                          ? (isFa
+                              ? 'برای مشاهده دستگاه‌های متصل به اکانت، وارد حساب کاربری خود شوید.'
+                              : 'Sign in to view devices linked to your account.')
+                          : (isFa
+                              ? 'هنوز دستگاهی در این بخش ثبت نشده است.'
+                              : 'No devices listed here yet.'),
+                      style: TextStyle(
+                        fontFamily: InjaTheme.fontFamilyFa,
+                        fontSize: 12.5,
+                        color: p.fgMuted,
+                      ),
+                    ),
+                  )
+                : GridView.builder(
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 3,
+                      childAspectRatio: 3.15,
+                      crossAxisSpacing: 10,
+                      mainAxisSpacing: 8,
+                    ),
+                    itemCount: activeList.length,
+                    itemBuilder: (ctx, i) => _buildPeerTile(ctx, p, s, activeList[i]),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPeerTile(
+    BuildContext context,
+    InjaPalette p,
+    InjaStrings s,
+    InjaPeerItem peer,
+  ) {
+    final isFa = c.lang == InjaLang.fa;
+    // Strict guest-alias masking in Recent & LAN tabs (Spec §4.3 & §7.4)
+    final aliasToShow = peer.visibleAliasOrNull;
+
+    return Material(
+      color: p.bgSubtle,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        key: ValueKey('peer_tile_${peer.numericId}'),
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => c.onConnectPeer?.call(
+          peer.numericId,
+          displayTitle: peer.smartTitle,
+          viewOnly: false,
+        ),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: p.border),
+          ),
+          child: Row(
+            children: [
+              // Online / Offline indicator dot
+              Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(
+                  color: peer.isOnline ? p.emerald : p.coral,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      peer.smartTitle,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: InjaTheme.fontFamilyFa,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: p.fg,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      aliasToShow != null && aliasToShow != peer.smartTitle
+                          ? '${peer.formattedId} • $aliasToShow'
+                          : peer.formattedId,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: InjaTheme.fontFamilyFa,
+                        fontSize: 10.5,
+                        color: p.fgMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              // Star button -> opens Favorite dialog (custom name + desktop shortcut checkbox)
+              IconButton(
+                key: ValueKey('peer_star_${peer.numericId}'),
+                tooltip: isFa ? 'افزودن به فهرست ذخیره من' : 'Save to Favorites',
+                constraints: const BoxConstraints.tightFor(width: 26, height: 26),
+                padding: EdgeInsets.zero,
+                onPressed: () => _showFavoriteDialog(context, peer),
+                icon: Icon(
+                  peer.isFavorite ? Icons.star_rounded : Icons.star_border_rounded,
+                  size: 16,
+                  color: peer.isFavorite ? p.amber : p.fgMuted,
+                ),
+              ),
+              // `...` context menu (Desktop Shortcut, Rename, Remove)
+              PopupMenuButton<String>(
+                key: ValueKey('peer_menu_${peer.numericId}'),
+                padding: EdgeInsets.zero,
+                icon: Icon(Icons.more_vert_rounded, size: 16, color: p.fgMuted),
+                onSelected: (action) {
+                  if (action == 'shortcut') {
+                    c.onCreateDesktopShortcut?.call(peer);
+                  } else if (action == 'edit') {
+                    _showFavoriteDialog(context, peer);
+                  } else if (action == 'remove') {
+                    c.removeFavorite(peer.numericId);
+                  }
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem<String>(
+                    value: 'shortcut',
+                    child: Row(
+                      children: [
+                        Icon(Icons.shortcut_rounded, size: 16, color: p.violet),
+                        const SizedBox(width: 8),
+                        Text(s.t('create_desktop_shortcut')),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem<String>(
+                    value: 'edit',
+                    child: Row(
+                      children: [
+                        Icon(Icons.edit_outlined, size: 16, color: p.indigo),
+                        const SizedBox(width: 8),
+                        Text(isFa ? 'ویرایش نام' : 'Rename'),
+                      ],
+                    ),
+                  ),
+                  if (peer.isFavorite)
+                    PopupMenuItem<String>(
+                      value: 'remove',
+                      child: Row(
+                        children: [
+                          Icon(Icons.delete_outline_rounded, size: 16, color: p.coral),
+                          const SizedBox(width: 8),
+                          Text(isFa ? 'حذف از ذخیره من' : 'Remove favorite',
+                              style: TextStyle(color: p.coral)),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Bottom status bar with Iran network indicator and bottom-right Version/Updater badge (Spec §7.5).
+  Widget _buildFooterBar(BuildContext context, InjaPalette p, InjaStrings s) {
+    final isFa = c.lang == InjaLang.fa;
+    final hasUpdate = c.hasUpdateAvailable;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 7),
+      decoration: BoxDecoration(
+        color: p.surface.withOpacity(0.72),
+        border: Border(top: BorderSide(color: p.border)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: c.serviceReady ? p.emerald : p.coral,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 7),
+          Text(
+            c.serviceReady
+                ? (isFa ? 'آماده اتصال • شبکه اختصاصی اینجادسک' : 'Ready • inJaDesk Dedicated Network')
+                : (isFa ? 'در حال اتصال به شبکه اینجادسک...' : 'Connecting to inJaDesk network...'),
+            style: TextStyle(
+              fontFamily: InjaTheme.fontFamilyFa,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: p.fgMuted,
+            ),
+          ),
+          const Spacer(),
+          // Version Badge with green checkmark or pulsing yellow dot (Spec §7.5)
+          InkWell(
+            key: const ValueKey('footer_version_badge'),
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => _showChangelogDialog(context),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: hasUpdate ? p.amberSoft : p.emeraldSoft,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: hasUpdate
+                      ? p.amber.withOpacity(0.55)
+                      : p.emerald.withOpacity(0.45),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (hasUpdate)
+                    FadeTransition(
+                      opacity: Tween<double>(begin: 0.25, end: 1.0).animate(_pulseCtrl),
+                      child: Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: p.amber,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    )
+                  else
+                    Icon(Icons.check_circle_rounded, size: 14, color: p.emerald),
+                  const SizedBox(width: 6),
+                  Text(
+                    hasUpdate
+                        ? '${s.t('version_prefix')} $kInjaDeskDisplayVersion • ${s.t('update_available')}'
+                        : '${s.t('version_prefix')} $kInjaDeskDisplayVersion',
+                    style: TextStyle(
+                      fontFamily: InjaTheme.fontFamilyFa,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: hasUpdate ? p.amber : p.emerald,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FavoritePeerDialog extends StatefulWidget {
+  final InjaPeerItem peer;
+  final InjaStrings strings;
+  final InjaPalette palette;
+  final bool isFa;
+
+  const _FavoritePeerDialog({
+    required this.peer,
+    required this.strings,
+    required this.palette,
+    required this.isFa,
+  });
+
+  @override
+  State<_FavoritePeerDialog> createState() => _FavoritePeerDialogState();
+}
+
+class _FavoritePeerDialogState extends State<_FavoritePeerDialog> {
+  late final TextEditingController _nameCtrl;
+  bool _createShortcut = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController(text: widget.peer.customName ?? '');
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final s = widget.strings;
+    final isFa = widget.isFa;
+
+    return Directionality(
+      textDirection: s.direction,
+      child: AlertDialog(
+        backgroundColor: p.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Row(
+          children: [
+            Icon(Icons.star_rounded, color: p.amber),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                isFa ? 'ذخیره در فهرست من' : 'Save to My Favorites',
+                style: TextStyle(
+                  fontFamily: InjaTheme.fontFamilyFa,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: p.fg,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 390,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                isFa
+                    ? 'یک نام دلخواه برای دستگاه ${widget.peer.formattedId} انتخاب کنید:'
+                    : 'Choose a custom name for ${widget.peer.formattedId}:',
+                style: TextStyle(
+                  fontFamily: InjaTheme.fontFamilyFa,
+                  fontSize: 12.5,
+                  color: p.fgSecondary,
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                key: const ValueKey('favorite_name_input'),
+                controller: _nameCtrl,
+                autofocus: true,
+                decoration: InputDecoration(
+                  hintText: isFa ? 'مثلاً سیستم دفتر یا سرور شرکت' : 'e.g. Office PC',
+                ),
+              ),
+              const SizedBox(height: 12),
+              InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => setState(() => _createShortcut = !_createShortcut),
+                child: Row(
+                  children: [
+                    Checkbox(
+                      key: const ValueKey('favorite_shortcut_checkbox'),
+                      value: _createShortcut,
+                      activeColor: p.violet,
+                      onChanged: (v) =>
+                          setState(() => _createShortcut = v ?? false),
+                    ),
+                    Expanded(
+                      child: Text(
+                        s.t('create_desktop_shortcut'),
+                        style: TextStyle(
+                          fontFamily: InjaTheme.fontFamilyFa,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: p.fg,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(isFa ? 'انصراف' : 'Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('favorite_save_btn'),
+            style: FilledButton.styleFrom(backgroundColor: p.violet),
+            onPressed: () => Navigator.of(context).pop((
+              name: _nameCtrl.text.trim(),
+              createShortcut: _createShortcut,
+            )),
+            child: Text(isFa ? 'ذخیره' : 'Save'),
+          ),
+        ],
+      ),
+    );
+  }
+}
