@@ -8,6 +8,7 @@ import 'package:flutter_hbb/common.dart' hide Dialog;
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
 import 'package:flutter_hbb/injadesk/auth/inja_dpapi_vault.dart';
+import 'package:flutter_hbb/injadesk/auth/inja_oauth_deeplink.dart';
 import 'package:flutter_hbb/injadesk/auth/inja_smart_merge_dialog.dart';
 import 'package:flutter_hbb/injadesk/auth/inja_unified_auth_modal.dart';
 import 'package:flutter_hbb/injadesk/home/inja_main_window.dart';
@@ -56,6 +57,9 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
   final InjaDpapiVault _vault = const InjaDpapiVault();
   Timer? _syncTimer;
   Timer? _heartbeatTimer;
+  StreamSubscription<Uri>? _oauthSub;
+  StreamSubscription? _uniLinksSub;
+  bool _authModalOpen = false;
   String _deviceUuid = '';
   bool _serverIdAllocated = false;
 
@@ -181,6 +185,17 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
       _crashTelemetry.enabled = _controller.settings.crashTelemetryEnabled;
     });
 
+    _uniLinksSub = listenUniLinks(handleByFlutter: true);
+    _oauthSub = InjaOAuthDeepLinkBus.instance.stream.listen((uri) {
+      unawaited(handleOAuthDeepLink(uri));
+    });
+    final pendingOAuth = InjaOAuthDeepLinkBus.instance.takePending();
+    if (pendingOAuth != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(handleOAuthDeepLink(pendingOAuth));
+      });
+    }
+
     _bootstrapAsync();
     _syncTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       _syncFromRustModel();
@@ -192,6 +207,8 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
 
   @override
   void dispose() {
+    _uniLinksSub?.cancel();
+    _oauthSub?.cancel();
     _syncTimer?.cancel();
     _heartbeatTimer?.cancel();
     windowManager.removeListener(this);
@@ -357,9 +374,20 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
 
   /// Handles `injadesk://auth-callback?token=...&name=...&email=...` from Google OAuth.
   Future<void> handleOAuthDeepLink(Uri uri) async {
-    if (uri.scheme != 'injadesk' || uri.host != 'auth-callback') return;
+    if (uri.scheme.toLowerCase() != 'injadesk' ||
+        uri.host.toLowerCase() != 'auth-callback') {
+      return;
+    }
     final token = uri.queryParameters['token'] ?? '';
     if (token.isEmpty) return;
+    try {
+      await windowManager.show();
+      await windowManager.focus();
+    } catch (_) {}
+    if (_authModalOpen && mounted) {
+      _authModalOpen = false;
+      Navigator.of(context).maybePop();
+    }
     await _handleAuthenticatedSession(
       InjaAuthSession(
         accessToken: token,
@@ -368,6 +396,20 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
         aliasPhraseFa: uri.queryParameters['alias'],
       ),
     );
+    if (mounted) {
+      final isFa = _controller.lang == InjaLang.fa;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: const Color(0xFF15803D),
+          content: Text(
+            isFa
+                ? 'ورود با حساب گوگل با موفقیت انجام شد.'
+                : 'Signed in with Google successfully.',
+          ),
+        ),
+      );
+    }
   }
 
   void _syncFromRustModel() {
@@ -586,11 +628,12 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
   }
 
   void _openUnifiedAuthModal({String? contextualSubtitle}) {
+    _authModalOpen = true;
     if (widget.loginModalBuilder != null) {
       showDialog<void>(
         context: context,
         builder: (ctx) => widget.loginModalBuilder!(ctx, _controller),
-      );
+      ).whenComplete(() => _authModalOpen = false);
       return;
     }
     showDialog<void>(
@@ -607,7 +650,7 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
         },
         onAuthenticated: _handleAuthenticatedSession,
       ),
-    );
+    ).whenComplete(() => _authModalOpen = false);
   }
 
   Future<void> _onReturnToHomeMode() async {

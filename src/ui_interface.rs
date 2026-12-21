@@ -109,10 +109,42 @@ fn write_install_status(status: &str) {
     let _ = std::fs::write(path, status);
 }
 
+#[cfg(windows)]
+fn write_uninstall_status(status: &str) {
+    let path = std::env::temp_dir().join("injadesk_uninstall_status.txt");
+    let _ = std::fs::write(path, status);
+}
+
 #[inline]
 pub fn install_me(_options: String, _path: String, _silent: bool, _debug: bool) {
     #[cfg(windows)]
     {
+        if _options == "--injadesk-uninstall" || _options == "--injadesk-uninstall-deep" {
+            let wipe_user_data = _options == "--injadesk-uninstall-deep";
+            write_uninstall_status("running");
+            std::thread::spawn(move || {
+                match crate::platform::windows::uninstall_me_deep(wipe_user_data) {
+                    Ok(()) => {
+                        write_uninstall_status("done");
+                    }
+                    Err(err) => {
+                        log::error!("Deep uninstall failed: {err:#}");
+                        let is_cancelled = err
+                            .downcast_ref::<::windows::core::Error>()
+                            .is_some_and(|e| {
+                                e.code()
+                                    == ::windows::Win32::Foundation::ERROR_CANCELLED.to_hresult()
+                            });
+                        if is_cancelled {
+                            write_uninstall_status("cancelled");
+                        } else {
+                            write_uninstall_status(&format!("error:{err:#}"));
+                        }
+                    }
+                }
+            });
+            return;
+        }
         write_install_status("running");
         std::thread::spawn(move || {
             match crate::platform::windows::install_me(&_options, _path, _silent, _debug) {

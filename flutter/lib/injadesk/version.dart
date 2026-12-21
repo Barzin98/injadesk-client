@@ -6,10 +6,10 @@ library injadesk_version;
 const String kInjaDeskAppNameEn = 'inJaDesk';
 const String kInjaDeskAppNameFa = 'اینجادسک';
 
-/// User-facing simple Display Version (`1`, `1.1`, `2`, ...) — Spec §2.1.
+/// User-facing unified Display Version (`1.0`, `1.1`, `2.0`, ...) — ADR-022.
 const String kInjaDeskDisplayVersion = String.fromEnvironment(
   'INJADESK_DISPLAY_VERSION',
-  defaultValue: '1',
+  defaultValue: '1.0',
 );
 
 /// 4-part OS binary FileVersion (`1.0.0.0`, `1.1.0.0`, ...) — Spec §2.1.

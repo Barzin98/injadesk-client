@@ -83,7 +83,7 @@ void main() {
       expect(dark.brightness, equals(Brightness.dark));
       expect(light.colorScheme.primary, equals(InjaPalette.light.violet));
       expect(dark.colorScheme.secondary, equals(InjaPalette.dark.cyan));
-      expect(kInjaDeskDisplayVersion, equals('1'));
+      expect(kInjaDeskDisplayVersion, equals('1.0'));
       expect(kInjaDeskBinaryVersion, equals('1.0.0.0'));
     });
 

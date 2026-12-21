@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/widgets/overlay.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
 import 'package:flutter_hbb/desktop/pages/install_page.dart';
+import 'package:flutter_hbb/desktop/pages/uninstall_page.dart';
 import 'package:flutter_hbb/desktop/pages/server_page.dart';
 import 'package:flutter_hbb/desktop/screen/desktop_file_transfer_screen.dart';
 import 'package:flutter_hbb/desktop/screen/desktop_view_camera_screen.dart';
@@ -106,6 +107,8 @@ Future<void> main(List<String> args) async {
     runConnectionManagerScreen();
   } else if (args.contains('--install')) {
     runInstallPage();
+  } else if (args.contains('--uninstall-ui')) {
+    runUninstallPage();
   } else {
     desktopType = DesktopType.main;
     _installStartupErrorLogging();
@@ -517,6 +520,23 @@ void runInstallPage() async {
       getHiddenTitleBarWindowOptions(size: const Size(680, 670), center: true);
   windowManager.waitUntilReadyToShow(windowOptions, () async {
     await windowManager.setSize(const Size(680, 670));
+    await windowManager.setResizable(false);
+    await windowManager.setMaximizable(false);
+    await windowManager.show();
+    await windowManager.focus();
+    await windowManager.setOpacity(1);
+    await windowManager.setAlignment(Alignment.center);
+  });
+}
+
+void runUninstallPage() async {
+  await windowManager.ensureInitialized();
+  await initEnv(kAppTypeMain);
+  _runApp('', const UninstallPage(), ThemeMode.light);
+  WindowOptions windowOptions =
+      getHiddenTitleBarWindowOptions(size: const Size(680, 665), center: true);
+  windowManager.waitUntilReadyToShow(windowOptions, () async {
+    await windowManager.setSize(const Size(680, 665));
     await windowManager.setResizable(false);
     await windowManager.setMaximizable(false);
     await windowManager.show();

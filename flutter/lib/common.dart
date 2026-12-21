@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/formatter/id_formatter.dart';
 import 'package:flutter_hbb/desktop/widgets/refresh_wrapper.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
+import 'package:flutter_hbb/injadesk/auth/inja_oauth_deeplink.dart';
 import 'package:flutter_hbb/main.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 import 'package:flutter_hbb/models/peer_tab_model.dart';
@@ -2254,6 +2255,29 @@ setEnvTerminalAdmin() {
 
 // uri link handler
 bool handleUriLink({List<String>? cmdArgs, Uri? uri, String? uriString}) {
+  // Intercept inJaDesk OAuth deep-link callback (`injadesk://auth-callback?token=...`)
+  Uri? oauthUri;
+  if (uri != null &&
+      uri.scheme.toLowerCase() == 'injadesk' &&
+      uri.host.toLowerCase() == 'auth-callback') {
+    oauthUri = uri;
+  } else if (uriString != null &&
+      uriString.toLowerCase().startsWith('injadesk://auth-callback')) {
+    oauthUri = Uri.tryParse(uriString);
+  } else if (cmdArgs != null) {
+    for (final a in cmdArgs) {
+      if (a.toLowerCase().startsWith('injadesk://auth-callback')) {
+        oauthUri = Uri.tryParse(a);
+        break;
+      }
+    }
+  }
+  if (oauthUri != null) {
+    InjaOAuthDeepLinkBus.instance.dispatch(oauthUri);
+    windowOnTop(null);
+    return false;
+  }
+
   List<String>? args;
   if (cmdArgs != null && cmdArgs.isNotEmpty) {
     args = cmdArgs;

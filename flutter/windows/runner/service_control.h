@@ -99,20 +99,43 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
   }
   ServiceHandle service(
       CreateServiceW(manager.get(), name, display_name.c_str(),
-                     SERVICE_START | DELETE, SERVICE_WIN32_OWN_PROCESS,
-                     SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
-                     binary_path.c_str(), nullptr,
+                     SERVICE_START | SERVICE_CHANGE_CONFIG | DELETE,
+                     SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START,
+                     SERVICE_ERROR_NORMAL, binary_path.c_str(), nullptr,
                      nullptr, nullptr, nullptr, nullptr),
       CloseServiceHandle);
   const bool created = service != nullptr;
   // --after-install can reuse a registration. Preserve its executable and
   // account, as the previous create-then-start script did.
   if (!service && GetLastError() == ERROR_SERVICE_EXISTS) {
-    service.reset(OpenServiceW(manager.get(), name, SERVICE_START));
+    service.reset(OpenServiceW(manager.get(), name,
+                               SERVICE_START | SERVICE_CHANGE_CONFIG));
   }
   if (!service) {
     return GetLastError();
   }
+
+  // Apply official inJaDesk service description & resilient auto-restart recovery.
+  static wchar_t kServiceDescription[] =
+      L"inJaDesk High-Security Remote Desktop Engine - Maintains encrypted P2P & relay "
+      L"unattended access, hardware-accelerated display capture, and zero-trust session "
+      L"protection. (https://injadesk.com)";
+  SERVICE_DESCRIPTIONW desc_info{};
+  desc_info.lpDescription = kServiceDescription;
+  ChangeServiceConfig2W(service.get(), SERVICE_CONFIG_DESCRIPTION, &desc_info);
+
+  SC_ACTION restart_actions[3] = {
+      {SC_ACTION_RESTART, 5000},
+      {SC_ACTION_RESTART, 10000},
+      {SC_ACTION_RESTART, 30000},
+  };
+  SERVICE_FAILURE_ACTIONSW failure_actions{};
+  failure_actions.dwResetPeriod = 86400;
+  failure_actions.cActions = 3;
+  failure_actions.lpsaActions = restart_actions;
+  ChangeServiceConfig2W(service.get(), SERVICE_CONFIG_FAILURE_ACTIONS,
+                        &failure_actions);
+
   if (StartServiceW(service.get(), 0, nullptr)) {
     return ERROR_SUCCESS;
   }

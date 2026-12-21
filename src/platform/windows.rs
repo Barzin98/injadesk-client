@@ -1946,6 +1946,174 @@ fn get_uninstall(kill_self: bool, uninstall_printer: bool) -> ResultType<String>
     ))
 }
 
+fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> ResultType<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let src_path = entry.path();
+        let dst_path = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_recursive(&src_path, &dst_path)?;
+        } else if file_type.is_file() {
+            std::fs::copy(&src_path, &dst_path)?;
+        }
+    }
+    Ok(())
+}
+
+/// Copies the installed runtime bundle into `%TEMP%\inJaDesk-Uninstaller` and launches
+/// the bilingual animated GUI uninstaller (`--uninstall-ui`) detached so the install
+/// directory (`C:\Program Files\inJaDesk`) has zero locked handles during removal.
+pub fn stage_and_launch_uninstaller_ui() -> ResultType<()> {
+    let current_exe = std::env::current_exe()?;
+    let src_dir = current_exe
+        .parent()
+        .ok_or_else(|| anyhow!("Could not determine uninstaller directory"))?;
+    let exe_name = current_exe
+        .file_name()
+        .ok_or_else(|| anyhow!("Could not determine uninstaller file name"))?;
+
+    let temp_root = std::env::temp_dir();
+    let stage_base = temp_root.join(format!("{}-Uninstaller", crate::get_app_name()));
+
+    // If already executing inside a staged uninstaller temp folder, launch UI directly.
+    let src_lower = src_dir.to_string_lossy().to_lowercase();
+    let stage_lower = stage_base.to_string_lossy().to_lowercase();
+    let target_dir = if src_lower.starts_with(&stage_lower) {
+        src_dir.to_path_buf()
+    } else {
+        let candidate = if stage_base.exists() {
+            if std::fs::remove_dir_all(&stage_base).is_ok() {
+                stage_base
+            } else {
+                temp_root.join(format!(
+                    "{}-Uninstaller-{}",
+                    crate::get_app_name(),
+                    std::process::id()
+                ))
+            }
+        } else {
+            stage_base
+        };
+        copy_dir_recursive(src_dir, &candidate)?;
+        candidate
+    };
+
+    let staged_exe = target_dir.join(exe_name);
+    std::process::Command::new(&staged_exe)
+        .arg("--uninstall-ui")
+        .current_dir(&target_dir)
+        .spawn()?;
+    Ok(())
+}
+
+fn push_clean_dir_cmd(buf: &mut String, seen: &mut Vec<String>, dir: &str) {
+    let trimmed = dir.trim().trim_end_matches('\\');
+    if trimmed.is_empty() || validate_install_value(trimmed).is_err() {
+        return;
+    }
+    let key = trimmed.to_lowercase();
+    if seen.iter().any(|s| s == &key) {
+        return;
+    }
+    seen.push(key);
+    buf.push_str(&format!(
+        "if exist \"{trimmed}\" rd /s /q \"{trimmed}\" >nul 2>&1\r\n"
+    ));
+}
+
+pub fn uninstall_me_deep(wipe_user_data: bool) -> ResultType<()> {
+    if is_self_service_running() {
+        let result = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(hbb_common::anyhow::Error::from)
+            .and_then(|runtime| {
+                runtime.block_on(crate::trusted_devices::config::refresh_from_server())
+            });
+        if let Err(error) = result {
+            log::warn!(
+                "Failed to synchronize configuration before deep uninstall; revoking local trusted devices: {error:#}"
+            );
+            if let Err(error) = crate::trusted_devices::clear() {
+                log::warn!("Failed to revoke local trust; continuing removal: {error:#}");
+            }
+        }
+    }
+
+    let base_uninstall = get_uninstall(false, true)?;
+    let (_, path, start_menu, _) = get_install_info();
+    let app_name = crate::get_app_name();
+    let ext = app_name.to_lowercase();
+
+    let mut extra = String::new();
+    let mut seen_dirs: Vec<String> = Vec::new();
+
+    // Wait briefly after stopping service/processes, then guarantee install directory and shortcuts are gone.
+    extra.push_str(&format!(
+        "ping -n 2 127.0.0.1 >nul\r\n\
+         if exist \"{path}\" rd /s /q \"{path}\" >nul 2>&1\r\n\
+         if exist \"{start_menu}\" rd /s /q \"{start_menu}\" >nul 2>&1\r\n\
+         if exist \"%USERPROFILE%\\Desktop\\{app_name}.lnk\" del /f /q \"%USERPROFILE%\\Desktop\\{app_name}.lnk\" >nul 2>&1\r\n\
+         if exist \"%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\{app_name} Tray.lnk\" del /f /q \"%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\{app_name} Tray.lnk\" >nul 2>&1\r\n\
+         reg delete \"HKEY_CURRENT_USER\\Software\\Classes\\.{ext}\" /f >nul 2>&1\r\n\
+         reg delete \"HKEY_CURRENT_USER\\Software\\Classes\\{ext}\" /f >nul 2>&1\r\n\
+         reg delete \"HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\" /v \"{app_name}\" /f >nul 2>&1\r\n\
+         reg delete \"HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\" /v \"{app_name}\" /f >nul 2>&1\r\n"
+    ));
+
+    if let Ok(user_profile) = std::env::var("USERPROFILE") {
+        let user_lnk = format!("{}\\Desktop\\{app_name}.lnk", user_profile.trim_end_matches('\\'));
+        if validate_install_value(&user_lnk).is_ok() {
+            extra.push_str(&format!(
+                "if exist \"{user_lnk}\" del /f /q \"{user_lnk}\" >nul 2>&1\r\n"
+            ));
+        }
+    }
+
+    if wipe_user_data {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            push_clean_dir_cmd(
+                &mut extra,
+                &mut seen_dirs,
+                &format!("{}\\{app_name}", appdata.trim_end_matches('\\')),
+            );
+        }
+        if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
+            push_clean_dir_cmd(
+                &mut extra,
+                &mut seen_dirs,
+                &format!("{}\\{app_name}", local_appdata.trim_end_matches('\\')),
+            );
+        }
+        if let Ok(user_profile) = std::env::var("USERPROFILE") {
+            push_clean_dir_cmd(
+                &mut extra,
+                &mut seen_dirs,
+                &format!("{}\\.config\\{app_name}", user_profile.trim_end_matches('\\')),
+            );
+        }
+        if let Ok(program_data) = std::env::var("PROGRAMDATA") {
+            push_clean_dir_cmd(
+                &mut extra,
+                &mut seen_dirs,
+                &format!("{}\\{app_name}", program_data.trim_end_matches('\\')),
+            );
+        }
+        extra.push_str(&format!(
+            "if exist \"%APPDATA%\\{app_name}\" rd /s /q \"%APPDATA%\\{app_name}\" >nul 2>&1\r\n\
+             if exist \"%LOCALAPPDATA%\\{app_name}\" rd /s /q \"%LOCALAPPDATA%\\{app_name}\" >nul 2>&1\r\n\
+             if exist \"%PROGRAMDATA%\\{app_name}\" rd /s /q \"%PROGRAMDATA%\\{app_name}\" >nul 2>&1\r\n\
+             reg delete \"HKEY_CURRENT_USER\\Software\\{app_name}\" /f >nul 2>&1\r\n\
+             reg delete \"HKEY_LOCAL_MACHINE\\Software\\{app_name}\" /f >nul 2>&1\r\n"
+        ));
+    }
+
+    let full_script = format!("{base_uninstall}\r\n{extra}\r\nexit /b 0\r\n");
+    run_cmds(full_script, false, "uninstall")
+}
+
 pub fn uninstall_me(kill_self: bool) -> ResultType<()> {
     if is_self_service_running() {
         // This CLI entry is synchronous. Portable builds reuse the retained user configuration.
@@ -1965,7 +2133,7 @@ pub fn uninstall_me(kill_self: bool) -> ResultType<()> {
             }
         }
     }
-    run_cmds(get_uninstall(kill_self, true)?, true, "uninstall")
+    run_cmds(get_uninstall(kill_self, true)?, false, "uninstall")
 }
 
 fn write_vbs(cmds: String, tip: &str) -> ResultType<PathBuf> {
@@ -4139,8 +4307,11 @@ if exist \"%PROGRAMDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\{ap
 ", app_name = crate::get_app_name())
     } else {
         let exe = escape_nested_cmd_ampersands(exe);
+        let service_desc = escape_nested_cmd_ampersands(crate::injadesk::version::SERVICE_DESCRIPTION);
         format!("
 sc create {app_name} binpath= \"\\\"{exe}\\\" --service\" start= auto DisplayName= \"{app_name} Service\"
+sc description {app_name} \"{service_desc}\"
+sc failure {app_name} reset= 86400 actions= restart/5000/restart/10000/restart/30000
 sc start {app_name}
 ",
     app_name = crate::get_app_name())

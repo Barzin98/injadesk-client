@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart' hide Dialog;
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/injadesk/auth/inja_dpapi_vault.dart';
+import 'package:flutter_hbb/injadesk/auth/inja_oauth_deeplink.dart';
 import 'package:flutter_hbb/injadesk/auth/inja_unified_auth_modal.dart';
 import 'package:flutter_hbb/injadesk/i18n/inja_strings.dart';
 import 'package:flutter_hbb/injadesk/mobile/inja_mobile_shell.dart';
@@ -25,6 +26,10 @@ class _InjaMobileHostState extends State<InjaMobileHost> {
   late final InjaAppController _controller;
   final InjaDpapiVault _vault = const InjaDpapiVault();
   Timer? _syncTimer;
+  StreamSubscription<Uri>? _oauthSub;
+  StreamSubscription? _uniLinksSub;
+  bool _authModalOpen = false;
+  String _deviceUuid = '';
 
   @override
   void initState() {
@@ -62,6 +67,17 @@ class _InjaMobileHostState extends State<InjaMobileHost> {
       },
     );
 
+    _uniLinksSub = listenUniLinks(handleByFlutter: true);
+    _oauthSub = InjaOAuthDeepLinkBus.instance.stream.listen((uri) {
+      unawaited(_handleOAuthDeepLink(uri));
+    });
+    final pendingOAuth = InjaOAuthDeepLinkBus.instance.takePending();
+    if (pendingOAuth != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_handleOAuthDeepLink(pendingOAuth));
+      });
+    }
+
     _bootstrapAsync();
     _syncTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       if (!mounted) return;
@@ -76,6 +92,46 @@ class _InjaMobileHostState extends State<InjaMobileHost> {
         }
       }
     });
+  }
+
+  Future<void> _handleOAuthDeepLink(Uri uri) async {
+    final token = uri.queryParameters['token'] ?? '';
+    if (token.isEmpty) return;
+    if (_authModalOpen && mounted) {
+      _authModalOpen = false;
+      Navigator.of(context).maybePop();
+    }
+    final session = InjaAuthSession(
+      accessToken: token,
+      userName: uri.queryParameters['name'] ?? '',
+      userEmail: uri.queryParameters['email'] ?? '',
+      aliasPhraseFa: uri.queryParameters['alias'],
+    );
+    await _vault.saveSession(session);
+    if (!mounted) return;
+    _controller.setAuthenticatedUser(
+      token: session.accessToken,
+      name: session.userName,
+      email: session.userEmail,
+      aliasPhraseFa: session.aliasPhraseFa,
+    );
+    await _controller.bootstrapFromServer(
+      deviceFingerprint: _deviceUuid.isNotEmpty ? _deviceUuid : 'android-host',
+    );
+    if (mounted) {
+      final isFa = _controller.lang == InjaLang.fa;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: const Color(0xFF15803D),
+          content: Text(
+            isFa
+                ? 'ورود با حساب گوگل با موفقیت انجام شد.'
+                : 'Signed in with Google successfully.',
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _bootstrapAsync() async {
@@ -100,13 +156,16 @@ class _InjaMobileHostState extends State<InjaMobileHost> {
         uuid = (await bind.mainGetMyId()).trim();
       } catch (_) {}
     }
+    _deviceUuid = uuid.isNotEmpty ? uuid : 'android-host';
     await _controller.bootstrapFromServer(
-      deviceFingerprint: uuid.isNotEmpty ? uuid : 'android-host',
+      deviceFingerprint: _deviceUuid,
     );
   }
 
   @override
   void dispose() {
+    _uniLinksSub?.cancel();
+    _oauthSub?.cancel();
     _syncTimer?.cancel();
     _controller.dispose();
     super.dispose();
@@ -117,11 +176,13 @@ class _InjaMobileHostState extends State<InjaMobileHost> {
     return InjaMobileShell(
       controller: _controller,
       onOpenLoginModal: () {
+        _authModalOpen = true;
         showDialog<void>(
           context: context,
           builder: (_) => InjaUnifiedAuthModal(
             api: _controller.api,
             lang: _controller.lang,
+            deviceUuid: _deviceUuid,
             onLaunchGoogleOAuth: (url) async {
               if (await canLaunchUrlString(url)) {
                 await launchUrlString(url, mode: LaunchMode.externalApplication);
@@ -137,7 +198,7 @@ class _InjaMobileHostState extends State<InjaMobileHost> {
               );
             },
           ),
-        );
+        ).whenComplete(() => _authModalOpen = false);
       },
       onOpenAndroidServiceControl: () {
         Navigator.of(context).push(

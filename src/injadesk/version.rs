@@ -6,13 +6,14 @@
 
 pub const APP_NAME: &str = "inJaDesk";
 pub const SERVICE_NAME: &str = "InjaDeskService";
+pub const SERVICE_DESCRIPTION: &str = "inJaDesk High-Security Remote Desktop Engine - Maintains encrypted P2P & relay unattended access, hardware-accelerated display capture, and zero-trust session protection. (https://injadesk.com)";
 pub const CLIPBOARD_OWNER_FORMAT: &str = "INJADESK_CLIPBOARD_OWNER_FORMAT";
 pub const WINDOWS_INSTALL_DIR: &str = r"C:\Program Files\inJaDesk";
 
-/// Simple user-facing Display Version (e.g. "1", "1.1", "2").
+/// Unified cross-platform Display Version (e.g. "1.0", "1.1", "2.0" — ADR-022).
 pub const DISPLAY_VERSION: &str = match option_env!("INJADESK_DISPLAY_VERSION") {
     Some(v) if !v.is_empty() => v,
-    _ => "1",
+    _ => "1.0",
 };
 
 /// Four-part binary version for Windows PE metadata / OS comparisons (e.g. "1.0.0.0").

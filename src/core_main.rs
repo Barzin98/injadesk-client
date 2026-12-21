@@ -258,10 +258,23 @@ pub fn core_main() -> Option<CoreMainAction> {
         {
             use crate::platform;
             if args[0] == "--uninstall" {
-                if let Err(err) = platform::uninstall_me(true) {
-                    log::error!("Failed to uninstall: {}", err);
+                let silent = args.iter().any(|a| a == "--silent" || a == "-s");
+                if silent {
+                    if let Err(err) = platform::uninstall_me(true) {
+                        log::error!("Failed to silently uninstall: {}", err);
+                    }
+                } else if let Err(err) = platform::windows::stage_and_launch_uninstaller_ui() {
+                    log::error!(
+                        "Failed to launch GUI uninstaller ({}); falling back to hidden uninstall",
+                        err
+                    );
+                    if let Err(fallback_err) = platform::windows::uninstall_me_deep(true) {
+                        log::error!("Fallback uninstall failed: {}", fallback_err);
+                    }
                 }
                 return None;
+            } else if args[0] == "--uninstall-ui" {
+                return Some(CoreMainAction::StartUi(vec!["--uninstall-ui".to_string()]));
             } else if args[0] == "--update" {
                 // The elevated updater cannot delete its running verified copy.
                 if let Err(err) = platform::schedule_current_verified_update_file_cleanup() {

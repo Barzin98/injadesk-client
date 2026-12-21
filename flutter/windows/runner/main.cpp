@@ -17,7 +17,7 @@ typedef void (*FUNC_RUSTDESK_FREE_ARGS)( char**, int);
 typedef int (*FUNC_RUSTDESK_GET_APP_NAME)(wchar_t*, int);
 typedef int (*FUNC_RUSTDESK_IS_DISABLE_INSTALLATION)();
 /// Note: `--server`, `--service` are already handled in [core_main.rs].
-const std::vector<std::string> parameters_white_list = {"--install", "--cm"};
+const std::vector<std::string> parameters_white_list = {"--install", "--uninstall-ui", "--cm"};
 
 const wchar_t* getWindowClassName();
 
@@ -184,6 +184,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
       std::find(command_line_arguments.begin(),
                 command_line_arguments.end(),
                 installParam) != command_line_arguments.end();
+  const auto uninstallUiParam = std::string("--uninstall-ui");
+  bool is_uninstall_page =
+      std::find(command_line_arguments.begin(),
+                command_line_arguments.end(),
+                uninstallUiParam) != command_line_arguments.end();
 
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
@@ -209,6 +214,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     window_title = app_name + L" - Connection Manager";
   } else if (is_install_page) {
     window_title = app_name + L" - Install";
+  } else if (is_uninstall_page) {
+    window_title = app_name + L" - Uninstall";
   } else {
     window_title = app_name;
   }

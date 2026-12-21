@@ -88,8 +88,16 @@ class _InjaUnifiedAuthModalState extends State<InjaUnifiedAuthModal> {
           ? 'مرورگر برای ورود امن با گوگل باز شد. پس از تایید، به‌صورت خودکار وارد برنامه می‌شوید.'
           : 'Browser opened for secure Google Sign-In. You will return automatically once approved.';
     });
-    const oauthUrl =
-        '$kInjaDeskApiBaseUrl/api/v1/auth/google/start?redirect_uri=injadesk://auth-callback';
+    final isAndroidPlatform =
+        Theme.of(context).platform == TargetPlatform.android;
+    final query = <String, String>{
+      'redirect_uri': 'injadesk://auth-callback',
+      'client_type': isAndroidPlatform ? 'android' : 'desktop',
+      if (widget.deviceUuid.isNotEmpty) 'device_uuid': widget.deviceUuid,
+    };
+    final oauthUrl = Uri.parse('$kInjaDeskApiBaseUrl/api/v1/auth/google/start')
+        .replace(queryParameters: query)
+        .toString();
     await widget.onLaunchGoogleOAuth?.call(oauthUrl);
   }
 
