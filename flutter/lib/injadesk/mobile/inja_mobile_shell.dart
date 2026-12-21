@@ -187,28 +187,50 @@ class _InjaMobileShellState extends State<InjaMobileShell> {
               children: [
                 Text(
                   s.t('my_id_card_title'),
-                  style: TextStyle(fontSize: 13, color: p.fgMuted, fontWeight: FontWeight.w700),
+                  style: TextStyle(
+                    fontFamily: InjaTheme.fontFamilyFa,
+                    fontSize: 16,
+                    color: p.fg,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 Row(
                   children: [
                     Expanded(
-                      child: Directionality(
-                        textDirection: TextDirection.ltr,
-                        child: SelectableText(
-                          c.myFormattedId.isNotEmpty ? c.myFormattedId : '— — — — —',
-                          key: const ValueKey('mobile_my_id_text'),
-                          style: TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: 24,
-                            fontWeight: FontWeight.w800,
-                            color: p.fg,
-                          ),
-                        ),
-                      ),
+                      child: c.isGeneratingId
+                          ? Text(
+                              s.t('generating_id'),
+                              key: const ValueKey('mobile_my_id_text'),
+                              textDirection: s.direction,
+                              style: TextStyle(
+                                fontFamily: InjaTheme.fontFamilyFa,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: p.indigo,
+                              ),
+                            )
+                          : Align(
+                              alignment: isFa ? Alignment.centerRight : Alignment.centerLeft,
+                              child: Directionality(
+                                textDirection: TextDirection.ltr,
+                                child: SelectableText(
+                                  c.myFormattedId,
+                                  key: const ValueKey('mobile_my_id_text'),
+                                  style: TextStyle(
+                                    fontFamily: 'monospace',
+                                    fontSize: 28,
+                                    fontWeight: FontWeight.w900,
+                                    color: p.fg,
+                                  ),
+                                ),
+                              ),
+                            ),
                     ),
                     IconButton(
-                      onPressed: () => Clipboard.setData(ClipboardData(text: c.myFormattedId)),
+                      onPressed: c.isGeneratingId
+                          ? null
+                          : () => Clipboard.setData(ClipboardData(text: c.myFormattedId)),
                       icon: Icon(Icons.copy_rounded, color: p.violet),
                     ),
                   ],
@@ -229,15 +251,18 @@ class _InjaMobileShellState extends State<InjaMobileShell> {
                     label: Text(s.t('login_to_view_alias')),
                   ),
                 const SizedBox(height: 8),
-                Directionality(
-                  textDirection: TextDirection.ltr,
-                  child: Text(
-                    c.myTempPassword,
-                    style: TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: p.fgSecondary,
+                Align(
+                  alignment: isFa ? Alignment.centerRight : Alignment.centerLeft,
+                  child: Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: Text(
+                      c.myTempPassword,
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                        color: p.fg,
+                      ),
                     ),
                   ),
                 ),

@@ -23,7 +23,7 @@ class InjaAllocatedIdentity {
       numericId: (json['numeric_id'] ?? '').toString(),
       formattedId: (json['formatted_id'] ?? '').toString(),
       aliasPhraseFa: json['alias_phrase_fa'] as String?,
-      aliasVisible: json['alias_visible'] == true,
+      aliasVisible: json['alias_visible'] == true || json['alias_locked'] == false,
       isEphemeralPortable: json['is_ephemeral_portable'] == true,
     );
   }
@@ -50,13 +50,17 @@ class InjaResolvedTarget {
   });
 
   factory InjaResolvedTarget.fromJson(Map<String, dynamic> json) {
+    final numId = (json['numeric_id'] ?? '').toString();
+    final isGuestFlag = json.containsKey('is_guest')
+        ? json['is_guest'] == true
+        : json['is_logged_in'] != true;
     return InjaResolvedTarget(
-      valid: json['valid'] == true || (json['numeric_id'] ?? '').toString().isNotEmpty,
-      numericId: (json['numeric_id'] ?? '').toString(),
+      valid: json['found'] == true || json['valid'] == true || numId.isNotEmpty,
+      numericId: numId,
       formattedId: (json['formatted_id'] ?? '').toString(),
       isOnline: json['is_online'] == true,
       aliasPhraseFa: json['alias_phrase_fa'] as String?,
-      isGuest: json['is_guest'] == true,
+      isGuest: isGuestFlag,
       deviceName: json['device_name'] as String?,
     );
   }
@@ -187,7 +191,7 @@ class InjaApiService {
     http.Client? client,
   }) : _client = client ?? http.Client();
 
-  Map<String, String> _headers([String? bearerToken]) {
+  Map<String, String> _headers([String? bearerToken, String? deviceUuid]) {
     final h = <String, String>{
       'Content-Type': 'application/json',
       'Accept': 'application/json',
@@ -196,7 +200,23 @@ class InjaApiService {
     if (bearerToken != null && bearerToken.isNotEmpty) {
       h['Authorization'] = 'Bearer $bearerToken';
     }
+    if (deviceUuid != null && deviceUuid.isNotEmpty) {
+      h['X-Device-UUID'] = deviceUuid;
+    }
     return h;
+  }
+
+  Map<String, dynamic> _decodeResponseMap(http.Response resp) {
+    try {
+      final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (decoded is Map<String, dynamic>) {
+        return {
+          ...decoded,
+          '_status': resp.statusCode,
+        };
+      }
+    } catch (_) {}
+    return {'_status': resp.statusCode};
   }
 
   Future<InjaAllocatedIdentity?> allocateIdentity({
@@ -209,10 +229,10 @@ class InjaApiService {
     final resp = await _client
         .post(
           uri,
-          headers: _headers(bearerToken),
+          headers: _headers(bearerToken, deviceFingerprint),
           body: jsonEncode({
-            'device_fingerprint': deviceFingerprint,
-            'is_ephemeral_portable': isEphemeralPortable,
+            'device_uuid': deviceFingerprint,
+            'is_portable': isEphemeralPortable,
             if (existingId != null && existingId.isNotEmpty) 'existing_id': existingId,
           }),
         )
@@ -291,7 +311,7 @@ class InjaApiService {
           body: jsonEncode({'email': email}),
         )
         .timeout(const Duration(seconds: 8));
-    return jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+    return _decodeResponseMap(resp);
   }
 
   Future<Map<String, dynamic>> requestEmailOtp(String email) async {
@@ -303,7 +323,7 @@ class InjaApiService {
           body: jsonEncode({'email': email}),
         )
         .timeout(const Duration(seconds: 10));
-    return jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+    return _decodeResponseMap(resp);
   }
 
   Future<Map<String, dynamic>> verifyEmailOtp({
@@ -311,36 +331,78 @@ class InjaApiService {
     required String code,
     required String password,
     String fullName = '',
+    String deviceUuid = '',
   }) async {
     final uri = Uri.parse('$baseUrl/api/v1/auth/email/otp/verify');
     final resp = await _client
         .post(
           uri,
-          headers: _headers(),
+          headers: _headers(null, deviceUuid),
           body: jsonEncode({
             'email': email,
             'code': code,
             'password': password,
             'full_name': fullName,
+            if (deviceUuid.isNotEmpty) 'device_uuid': deviceUuid,
           }),
         )
         .timeout(const Duration(seconds: 12));
-    return jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+    return _decodeResponseMap(resp);
   }
 
   Future<Map<String, dynamic>> loginWithEmailPassword({
     required String email,
     required String password,
+    String deviceUuid = '',
   }) async {
     final uri = Uri.parse('$baseUrl/api/v1/auth/login');
     final resp = await _client
         .post(
           uri,
-          headers: _headers(),
-          body: jsonEncode({'email': email, 'password': password}),
+          headers: _headers(null, deviceUuid),
+          body: jsonEncode({
+            'identifier': email,
+            'email': email,
+            'password': password,
+            if (deviceUuid.isNotEmpty) 'device_uuid': deviceUuid,
+          }),
         )
         .timeout(const Duration(seconds: 10));
-    return jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+    return _decodeResponseMap(resp);
+  }
+
+  Future<Map<String, dynamic>> requestPhoneOtp(String phone) async {
+    final uri = Uri.parse('$baseUrl/api/v1/auth/otp/request');
+    final resp = await _client
+        .post(
+          uri,
+          headers: _headers(),
+          body: jsonEncode({'phone': phone}),
+        )
+        .timeout(const Duration(seconds: 10));
+    return _decodeResponseMap(resp);
+  }
+
+  Future<Map<String, dynamic>> verifyPhoneOtp({
+    required String phone,
+    required String code,
+    String fullName = '',
+    String deviceUuid = '',
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/v1/auth/otp/verify');
+    final resp = await _client
+        .post(
+          uri,
+          headers: _headers(null, deviceUuid),
+          body: jsonEncode({
+            'phone': phone,
+            'code': code,
+            'full_name': fullName,
+            if (deviceUuid.isNotEmpty) 'device_uuid': deviceUuid,
+          }),
+        )
+        .timeout(const Duration(seconds: 12));
+    return _decodeResponseMap(resp);
   }
 
   Future<String?> issueSsoPanelUrl(String bearerToken) async {

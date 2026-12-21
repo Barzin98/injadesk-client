@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_hbb/injadesk/home/inja_main_window.dart';
-import 'package:flutter_hbb/injadesk/i18n/inja_strings.dart';
 import 'package:flutter_hbb/injadesk/services/inja_api_service.dart';
 import 'package:flutter_hbb/injadesk/state/inja_app_controller.dart';
 import 'package:flutter_hbb/injadesk/theme/inja_theme.dart';
@@ -263,6 +262,59 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('settings_back_btn')));
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.byKey(const ValueKey('target_peer_input')), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'InjaMainWindow keeps top header fixed across FA/EN, switches generating ID cleanly, and labels Clipboard as کلیپ بورد',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(920, 620);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      // Passing raw localized RustDesk placeholder MUST be sanitized to generating state
+      final ctrl = InjaAppController(myNumericId: 'در حال تولید...');
+      addTearDown(ctrl.dispose);
+      expect(ctrl.isGeneratingId, isTrue);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: InjaTheme.build(Brightness.light),
+          home: Scaffold(body: InjaMainWindow(controller: ctrl)),
+        ),
+      );
+      await tester.pump();
+
+      // 1. Persian generating text & Clipboard wording
+      expect(find.text('در حال تولید شناسه شما . . .'), findsOneWidget);
+      expect(find.text('کلیپ بورد'), findsOneWidget);
+      expect(find.text('کپی و پیست'), findsNothing);
+
+      // 2. Header stays fixed left-to-right in Persian: Brand -> Login -> ... -> Lang -> Window Controls
+      final faLogo = tester.getRect(find.byKey(const ValueKey('brand_logo_link')));
+      final faLogin = tester.getRect(find.byKey(const ValueKey('header_login_btn')));
+      final faLang = tester.getRect(find.byKey(const ValueKey('header_lang_toggle')));
+      final faClose = tester.getRect(find.byKey(const ValueKey('win_ctrl_close_to_tray')));
+      expect(faLogo.left, lessThan(faLogin.left));
+      expect(faLogin.right, lessThan(faLang.left));
+      expect(faLang.right, lessThan(faClose.left));
+
+      // 3. Switching to English translates generating text AND keeps exact header geometry fixed
+      await tester.tap(find.byKey(const ValueKey('header_lang_toggle')));
+      await tester.pump();
+
+      expect(find.text('Generating your ID . . .'), findsOneWidget);
+      expect(find.text('در حال تولید شناسه شما . . .'), findsNothing);
+      expect(find.text('Sign In / Register'), findsOneWidget);
+
+      final enLogo = tester.getRect(find.byKey(const ValueKey('brand_logo_link')));
+      final enLogin = tester.getRect(find.byKey(const ValueKey('header_login_btn')));
+      final enLang = tester.getRect(find.byKey(const ValueKey('header_lang_toggle')));
+      final enClose = tester.getRect(find.byKey(const ValueKey('win_ctrl_close_to_tray')));
+      expect(enLogo.left, lessThan(enLogin.left));
+      expect(enLogin.right, lessThan(enLang.left));
+      expect(enLang.right, lessThan(enClose.left));
+      expect((enClose.right - faClose.right).abs(), lessThan(2.0));
     },
   );
 }

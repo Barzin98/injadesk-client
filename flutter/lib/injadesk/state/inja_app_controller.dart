@@ -180,7 +180,9 @@ class InjaAppController extends ChangeNotifier {
         _lang = initialLang,
         _themeMode = initialThemeMode,
         _isPortable = isPortable ?? kInjaDeskIsPortable,
-        _myNumericId = myNumericId,
+        _myNumericId = isValidRawNumericId(myNumericId)
+            ? normalizeNumericId(myNumericId)
+            : '',
         _myAliasPhraseFa = myAliasPhraseFa,
         _myTempPassword = myTempPassword.isNotEmpty
             ? myTempPassword
@@ -214,7 +216,9 @@ class InjaAppController extends ChangeNotifier {
   bool get serviceReady => _serviceReady;
 
   String get myNumericId => _myNumericId;
-  String get myFormattedId => formatGroupedNumericId(_myNumericId);
+  bool get isGeneratingId => _myNumericId.isEmpty;
+  String get myFormattedId =>
+      _myNumericId.isNotEmpty ? formatGroupedNumericId(_myNumericId) : '';
   String? get myVisibleAliasPhrase =>
       (_isLoggedIn && !_isPortable) ? _myAliasPhraseFa : null;
   String get myTempPassword => _myTempPassword;
@@ -295,7 +299,9 @@ class InjaAppController extends ChangeNotifier {
     String? tempPassword,
     bool? serviceReady,
   }) {
-    _myNumericId = numericId;
+    if (isValidRawNumericId(numericId)) {
+      _myNumericId = normalizeNumericId(numericId);
+    }
     if (aliasPhraseFa != null) _myAliasPhraseFa = aliasPhraseFa;
     if (tempPassword != null && tempPassword.isNotEmpty) {
       _myTempPassword = tempPassword;
@@ -348,7 +354,9 @@ class InjaAppController extends ChangeNotifier {
     _myAliasPhraseFa = null;
     _accountDevices = [];
     _favoritePeers = [];
-    _myNumericId = newNumericId;
+    _myNumericId = isValidRawNumericId(newNumericId)
+        ? normalizeNumericId(newNumericId)
+        : '';
     _myTempPassword = generateReadablePassword();
     onPersistOption?.call('injadesk-ephemeral-password', _myTempPassword);
     notifyListeners();
@@ -529,17 +537,20 @@ class InjaAppController extends ChangeNotifier {
   }
 
   /// Fetches live identity, account devices (if authenticated), and latest release metadata.
-  Future<void> bootstrapFromServer({required String deviceFingerprint}) async {
+  Future<InjaAllocatedIdentity?> bootstrapFromServer({required String deviceFingerprint}) async {
+    InjaAllocatedIdentity? allocated;
     try {
-      final allocated = await api.allocateIdentity(
+      allocated = await api.allocateIdentity(
         deviceFingerprint: deviceFingerprint,
         isEphemeralPortable: _isPortable,
         bearerToken: _accessToken,
         existingId: _myNumericId,
       );
-      if (allocated != null && allocated.numericId.isNotEmpty) {
-        _myNumericId = allocated.numericId;
-        _myAliasPhraseFa = allocated.aliasPhraseFa;
+      if (allocated != null && isValidRawNumericId(allocated.numericId)) {
+        _myNumericId = normalizeNumericId(allocated.numericId);
+        if (allocated.aliasPhraseFa != null && allocated.aliasPhraseFa!.isNotEmpty) {
+          _myAliasPhraseFa = allocated.aliasPhraseFa;
+        }
       }
     } catch (_) {}
 
@@ -554,6 +565,7 @@ class InjaAppController extends ChangeNotifier {
       } catch (_) {}
     }
     notifyListeners();
+    return allocated;
   }
 
   @override

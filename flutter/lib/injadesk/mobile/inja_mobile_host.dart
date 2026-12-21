@@ -32,11 +32,14 @@ class _InjaMobileHostState extends State<InjaMobileHost> {
     final savedLang = bind.mainGetLocalOption(key: kCommConfKeyLang);
     final savedTheme = bind.mainGetLocalOption(key: 'theme');
 
+    final rawServerId = gFFI.serverModel.serverId.text;
     _controller = InjaAppController(
       initialLang: savedLang == 'en' ? InjaLang.en : InjaLang.fa,
       initialThemeMode: savedTheme == 'dark' ? ThemeMode.dark : ThemeMode.light,
       isPortable: false,
-      myNumericId: gFFI.serverModel.serverId.text,
+      myNumericId: isValidRawNumericId(rawServerId)
+          ? normalizeNumericId(rawServerId)
+          : '',
       onConnectPeer: (targetId, {displayTitle, viewOnly = false}) async {
         await connect(context, targetId);
       },
@@ -62,17 +65,23 @@ class _InjaMobileHostState extends State<InjaMobileHost> {
     _bootstrapAsync();
     _syncTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       if (!mounted) return;
-      final normalized = normalizeNumericId(gFFI.serverModel.serverId.text);
-      if (normalized.length >= 6 && normalized != _controller.myNumericId) {
-        _controller.updateMyIdentity(
-          numericId: normalized,
-          serviceReady: gFFI.serverModel.connectStatus == 1,
-        );
+      final raw = gFFI.serverModel.serverId.text;
+      if (isValidRawNumericId(raw)) {
+        final normalized = normalizeNumericId(raw);
+        if (normalized != _controller.myNumericId) {
+          _controller.updateMyIdentity(
+            numericId: normalized,
+            serviceReady: gFFI.serverModel.connectStatus == 1,
+          );
+        }
       }
     });
   }
 
   Future<void> _bootstrapAsync() async {
+    try {
+      await gFFI.serverModel.fetchID();
+    } catch (_) {}
     final restored = await _vault.loadSession();
     if (restored != null && mounted) {
       _controller.setAuthenticatedUser(
@@ -82,9 +91,17 @@ class _InjaMobileHostState extends State<InjaMobileHost> {
         aliasPhraseFa: restored.aliasPhraseFa,
       );
     }
-    final fp = await bind.mainGetMyId();
+    var uuid = '';
+    try {
+      uuid = (await bind.mainGetUuid()).trim();
+    } catch (_) {}
+    if (uuid.isEmpty) {
+      try {
+        uuid = (await bind.mainGetMyId()).trim();
+      } catch (_) {}
+    }
     await _controller.bootstrapFromServer(
-      deviceFingerprint: fp.isNotEmpty ? fp : 'android-host',
+      deviceFingerprint: uuid.isNotEmpty ? uuid : 'android-host',
     );
   }
 

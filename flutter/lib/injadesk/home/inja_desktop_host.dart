@@ -56,6 +56,8 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
   final InjaDpapiVault _vault = const InjaDpapiVault();
   Timer? _syncTimer;
   Timer? _heartbeatTimer;
+  String _deviceUuid = '';
+  bool _serverIdAllocated = false;
 
   String _safeLocalOpt(String key) {
     try {
@@ -73,6 +75,39 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
     }
   }
 
+  Future<String> _resolveDeviceUuid() async {
+    if (_deviceUuid.isNotEmpty) return _deviceUuid;
+    try {
+      final rawUuid = (await bind.mainGetUuid()).trim();
+      if (rawUuid.isNotEmpty) {
+        _deviceUuid = rawUuid;
+        return _deviceUuid;
+      }
+    } catch (_) {}
+
+    final stored = _safeLocalOpt('injadesk-device-uuid').trim();
+    if (stored.isNotEmpty) {
+      _deviceUuid = stored;
+      return _deviceUuid;
+    }
+
+    final fallbackId = (() {
+      try {
+        return gFFI.serverModel.serverId.text.trim();
+      } catch (_) {
+        return '';
+      }
+    })();
+    final generated = isValidRawNumericId(fallbackId)
+        ? 'inja-${normalizeNumericId(fallbackId)}'
+        : 'inja-${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-${pid.toRadixString(36)}';
+    _deviceUuid = generated;
+    try {
+      await bind.mainSetLocalOption(key: 'injadesk-device-uuid', value: generated);
+    } catch (_) {}
+    return _deviceUuid;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -88,13 +123,15 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
         ? '${Platform.environment['USERPROFILE'] ?? r'C:\Users\Public'}\\Documents\\inJaDesk'
         : '${Platform.environment['HOME'] ?? ''}/Documents/inJaDesk';
 
-    final initialServerId = (() {
+    final rawServerId = (() {
       try {
         return gFFI.serverModel.serverId.text;
       } catch (_) {
         return '';
       }
     })();
+    final initialServerId =
+        isValidRawNumericId(rawServerId) ? normalizeNumericId(rawServerId) : '';
     final savedEphemeralPass = _safeOpt('injadesk-ephemeral-password');
 
     _controller = InjaAppController(
@@ -168,7 +205,52 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
     _handleCloseToTray();
   }
 
+  Future<void> _syncRustIdFromEngine() async {
+    try {
+      await gFFI.serverModel.fetchID();
+    } catch (_) {}
+    try {
+      final rawId = (await bind.mainGetMyId()).trim();
+      if (mounted &&
+          isValidRawNumericId(rawId) &&
+          !_serverIdAllocated &&
+          normalizeNumericId(rawId) != _controller.myNumericId) {
+        _controller.updateMyIdentity(
+          numericId: normalizeNumericId(rawId),
+          serviceReady: gFFI.serverModel.connectStatus == 1,
+        );
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _allocateAuthoritativeIdentity({int maxAttempts = 4}) async {
+    final deviceUuid = await _resolveDeviceUuid();
+    const backoffSeconds = [0, 3, 6, 12];
+    for (var attempt = 0; attempt < maxAttempts; attempt++) {
+      if (!mounted) return;
+      if (backoffSeconds[attempt] > 0) {
+        await Future<void>.delayed(Duration(seconds: backoffSeconds[attempt]));
+      }
+      if (!mounted) return;
+      final allocated = await _controller.bootstrapFromServer(
+        deviceFingerprint: deviceUuid,
+      );
+      if (allocated != null && isValidRawNumericId(allocated.numericId)) {
+        _serverIdAllocated = true;
+        final targetId = normalizeNumericId(allocated.numericId);
+        try {
+          final currentRustId = normalizeNumericId(await bind.mainGetMyId());
+          if (currentRustId != targetId) {
+            await bind.mainChangeId(newId: targetId);
+          }
+        } catch (_) {}
+        return;
+      }
+    }
+  }
+
   Future<void> _bootstrapAsync() async {
+    await _syncRustIdFromEngine();
     _syncFromRustModel();
 
     // Restore Windows DPAPI encrypted session when non-portable
@@ -184,19 +266,19 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
       }
     }
 
+    // Allocate authoritative 10-digit Damm ID immediately (don't block behind camera probe)
+    unawaited(_allocateAuthoritativeIdentity());
+
     final hasCam = await _detectCameraHardware();
     if (mounted) {
       _controller.setPrivacyControls(hasCameraHardware: hasCam);
     }
-    final fingerprint = await bind.mainGetMyId();
-    await _controller.bootstrapFromServer(
-      deviceFingerprint: fingerprint.isNotEmpty ? fingerprint : 'windows-host',
-    );
   }
 
   Future<void> _pollHeartbeatAndFactoryReset() async {
     if (_controller.myNumericId.isEmpty) return;
     try {
+      final uuid = await _resolveDeviceUuid();
       final uri = Uri.parse('${_controller.api.baseUrl}/api/heartbeat');
       final resp = await http
           .post(
@@ -208,7 +290,7 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
             },
             body: jsonEncode({
               'id': _controller.myNumericId,
-              'uuid': await bind.mainGetMyId(),
+              'uuid': uuid,
             }),
           )
           .timeout(const Duration(seconds: 6));
@@ -270,10 +352,7 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
       }
     }
 
-    final fingerprint = await bind.mainGetMyId();
-    await _controller.bootstrapFromServer(
-      deviceFingerprint: fingerprint.isNotEmpty ? fingerprint : 'windows-host',
-    );
+    await _allocateAuthoritativeIdentity(maxAttempts: 2);
   }
 
   /// Handles `injadesk://auth-callback?token=...&name=...&email=...` from Google OAuth.
@@ -293,17 +372,21 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
 
   void _syncFromRustModel() {
     if (!mounted) return;
+    if (_controller.isGeneratingId) {
+      unawaited(_syncRustIdFromEngine());
+    }
     final idText = gFFI.serverModel.serverId.text;
-    final normalized = normalizeNumericId(idText);
-    if (normalized.length >= 6 && normalized != _controller.myNumericId) {
+    final validId = isValidRawNumericId(idText) ? normalizeNumericId(idText) : '';
+    final ready = gFFI.serverModel.connectStatus == 1;
+    if (validId.isNotEmpty && !_serverIdAllocated && validId != _controller.myNumericId) {
       _controller.updateMyIdentity(
-        numericId: normalized,
-        serviceReady: gFFI.serverModel.connectStatus == 1,
+        numericId: validId,
+        serviceReady: ready,
       );
-    } else {
+    } else if (ready != _controller.serviceReady) {
       _controller.updateMyIdentity(
         numericId: _controller.myNumericId,
-        serviceReady: gFFI.serverModel.connectStatus == 1,
+        serviceReady: ready,
       );
     }
   }
@@ -516,6 +599,7 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
         api: _controller.api,
         lang: _controller.lang,
         contextualSubtitle: contextualSubtitle,
+        deviceUuid: _deviceUuid,
         onLaunchGoogleOAuth: (url) async {
           if (await canLaunchUrlString(url)) {
             await launchUrlString(url, mode: LaunchMode.externalApplication);

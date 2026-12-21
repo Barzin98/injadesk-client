@@ -4,19 +4,29 @@ import 'package:flutter_hbb/injadesk/auth/inja_dpapi_vault.dart';
 import 'package:flutter_hbb/injadesk/i18n/inja_strings.dart';
 import 'package:flutter_hbb/injadesk/services/inja_api_service.dart';
 import 'package:flutter_hbb/injadesk/theme/inja_theme.dart';
+import 'package:flutter_hbb/injadesk/utils/damm.dart';
 import 'package:flutter_hbb/injadesk/version.dart';
 
-enum _AuthStep { chooseMethod, enterEmail, existingLogin, newUserOtp }
+enum _AuthStep {
+  chooseMethod,
+  enterEmail,
+  existingLogin,
+  newUserOtp,
+  enterPhone,
+  phoneOtp,
+}
 
 /// Unified Login / Register Modal (Spec §6.1 & §6.2):
 /// - Works from Main Window OR mid-session without disconnecting active remote tabs
 /// - Option 1: One-click Google OAuth (`injadesk://auth-callback`)
 /// - Option 2: Unified Email check -> Existing password login OR New User 6-digit OTP
 ///   + 10-char mixed password + "Generate Suggested Password" (auto-sends 2 PDF legal docs)
+/// - Option 3: Iranian Mobile Number SMS OTP (`POST /api/v1/auth/otp/request` + `/verify`)
 class InjaUnifiedAuthModal extends StatefulWidget {
   final InjaApiService api;
   final InjaLang lang;
   final String? contextualSubtitle;
+  final String deviceUuid;
   final Future<void> Function(String url)? onLaunchGoogleOAuth;
   final Future<void> Function(InjaAuthSession session) onAuthenticated;
 
@@ -25,6 +35,7 @@ class InjaUnifiedAuthModal extends StatefulWidget {
     required this.api,
     required this.lang,
     this.contextualSubtitle,
+    this.deviceUuid = '',
     this.onLaunchGoogleOAuth,
     required this.onAuthenticated,
   });
@@ -36,6 +47,7 @@ class InjaUnifiedAuthModal extends StatefulWidget {
 class _InjaUnifiedAuthModalState extends State<InjaUnifiedAuthModal> {
   _AuthStep _step = _AuthStep.chooseMethod;
   final _emailCtrl = TextEditingController();
+  final _phoneCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
   final _otpCtrl = TextEditingController();
   final _nameCtrl = TextEditingController();
@@ -44,6 +56,7 @@ class _InjaUnifiedAuthModalState extends State<InjaUnifiedAuthModal> {
   bool _obscurePassword = true;
   String? _errorText;
   String? _infoText;
+  String _normalizedPhone = '';
 
   bool get _isFa => widget.lang == InjaLang.fa;
   InjaStrings get _s => InjaStrings(widget.lang);
@@ -51,10 +64,21 @@ class _InjaUnifiedAuthModalState extends State<InjaUnifiedAuthModal> {
   @override
   void dispose() {
     _emailCtrl.dispose();
+    _phoneCtrl.dispose();
     _passwordCtrl.dispose();
     _otpCtrl.dispose();
     _nameCtrl.dispose();
     super.dispose();
+  }
+
+  String _normalizeIranPhone(String raw) {
+    var d = normalizeNumericId(raw).replaceAll('+', '');
+    if (d.startsWith('98') && d.length == 12) {
+      d = '0${d.substring(2)}';
+    } else if (d.startsWith('9') && d.length == 10) {
+      d = '0$d';
+    }
+    return d;
   }
 
   Future<void> _handleGoogleLogin() async {
@@ -67,6 +91,117 @@ class _InjaUnifiedAuthModalState extends State<InjaUnifiedAuthModal> {
     const oauthUrl =
         '$kInjaDeskApiBaseUrl/api/v1/auth/google/start?redirect_uri=injadesk://auth-callback';
     await widget.onLaunchGoogleOAuth?.call(oauthUrl);
+  }
+
+  Future<void> _handleRequestPhoneOtp() async {
+    final phone = _normalizeIranPhone(_phoneCtrl.text.trim());
+    if (!RegExp(r'^09[0-9]{9}$').hasMatch(phone)) {
+      setState(() {
+        _errorText = _isFa
+            ? 'لطفاً یک شماره همراه معتبر وارد کنید (مثال: 09123456789).'
+            : 'Please enter a valid mobile number (e.g. 09123456789).';
+      });
+      return;
+    }
+
+    setState(() {
+      _busy = true;
+      _errorText = null;
+      _infoText = null;
+    });
+
+    try {
+      final res = await widget.api.requestPhoneOtp(phone);
+      final status = (res['_status'] as int?) ?? 200;
+      if (status >= 200 && status < 300) {
+        _normalizedPhone = (res['phone'] ?? phone).toString();
+        _otpCtrl.clear();
+        setState(() {
+          _step = _AuthStep.phoneOtp;
+          _infoText = (res['message_fa'] != null && _isFa)
+              ? res['message_fa'].toString()
+              : (_isFa
+                  ? 'کد تایید پیامکی به شماره $_normalizedPhone ارسال شد.'
+                  : 'Verification code sent via SMS to $_normalizedPhone.');
+        });
+      } else {
+        final serverMsg = _isFa
+            ? (res['message_fa'] ?? res['error_fa'] ?? res['message'] ?? res['error'])
+            : (res['message'] ?? res['error'] ?? res['message_fa']);
+        setState(() {
+          _errorText = (serverMsg != null && serverMsg.toString().trim().isNotEmpty)
+              ? serverMsg.toString()
+              : (_isFa
+                  ? 'سرویس پیامک به‌زودی فعال می‌شود؛ لطفاً فعلاً از ورود با گوگل یا ایمیل استفاده کنید.'
+                  : 'SMS login is being activated soon. Please sign in with Google or Email for now.');
+        });
+      }
+    } catch (_) {
+      setState(() {
+        _errorText = _isFa
+            ? 'ارتباط با سرویس پیامک برقرار نشد. لطفاً دوباره تلاش کنید یا با گوگل/ایمیل وارد شوید.'
+            : 'Could not reach SMS authentication service. Please retry or use Google/Email.';
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _handleVerifyPhoneOtp() async {
+    final code = normalizeNumericId(_otpCtrl.text.trim());
+    if (code.length < 4 || code.length > 8) {
+      setState(() {
+        _errorText = _isFa
+            ? 'کد تایید پیامکی را به‌طور کامل وارد کنید.'
+            : 'Please enter the full SMS verification code.';
+      });
+      return;
+    }
+
+    setState(() {
+      _busy = true;
+      _errorText = null;
+    });
+
+    try {
+      final res = await widget.api.verifyPhoneOtp(
+        phone: _normalizedPhone.isNotEmpty
+            ? _normalizedPhone
+            : _normalizeIranPhone(_phoneCtrl.text.trim()),
+        code: code,
+        fullName: _nameCtrl.text.trim(),
+        deviceUuid: widget.deviceUuid,
+      );
+      final token = (res['access_token'] ?? res['token'] ?? '').toString();
+      if (token.isEmpty) {
+        setState(() {
+          _errorText = (res['message_fa'] ??
+                  (_isFa ? 'کد پیامکی نامعتبر یا منقضی است.' : 'Invalid or expired SMS code.'))
+              .toString();
+        });
+        return;
+      }
+      final user = res['user'] as Map<String, dynamic>? ?? const {};
+      final session = InjaAuthSession(
+        accessToken: token,
+        userName: (user['full_name'] ??
+                user['name'] ??
+                (_nameCtrl.text.trim().isNotEmpty
+                    ? _nameCtrl.text.trim()
+                    : _normalizedPhone))
+            .toString(),
+        userEmail: (user['email'] ?? user['phone'] ?? _normalizedPhone).toString(),
+        aliasPhraseFa: res['alias_phrase_fa']?.toString(),
+      );
+      await widget.onAuthenticated(session);
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (_) {
+      setState(() {
+        _errorText = _isFa ? 'تایید کد پیامکی ناموفق بود.' : 'SMS verification failed.';
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _handleCheckEmail() async {
@@ -126,6 +261,7 @@ class _InjaUnifiedAuthModalState extends State<InjaUnifiedAuthModal> {
       final res = await widget.api.loginWithEmailPassword(
         email: email,
         password: password,
+        deviceUuid: widget.deviceUuid,
       );
       final token = (res['access_token'] ?? res['token'] ?? '').toString();
       if (token.isEmpty) {
@@ -156,7 +292,7 @@ class _InjaUnifiedAuthModalState extends State<InjaUnifiedAuthModal> {
 
   Future<void> _handleCompleteRegistration() async {
     final email = _emailCtrl.text.trim();
-    final code = _otpCtrl.text.trim();
+    final code = normalizeNumericId(_otpCtrl.text.trim());
     final password = _passwordCtrl.text;
 
     if (code.length != 6) {
@@ -185,6 +321,7 @@ class _InjaUnifiedAuthModalState extends State<InjaUnifiedAuthModal> {
         code: code,
         password: password,
         fullName: _nameCtrl.text.trim(),
+        deviceUuid: widget.deviceUuid,
       );
       final token = (res['access_token'] ?? res['token'] ?? '').toString();
       if (token.isEmpty) {
@@ -227,6 +364,14 @@ class _InjaUnifiedAuthModalState extends State<InjaUnifiedAuthModal> {
           : 'Strong suggested password generated.';
     });
     Clipboard.setData(ClipboardData(text: strong));
+  }
+
+  void _resetToChooseMethod() {
+    setState(() {
+      _step = _AuthStep.chooseMethod;
+      _errorText = null;
+      _infoText = null;
+    });
   }
 
   @override
@@ -368,7 +513,7 @@ class _InjaUnifiedAuthModalState extends State<InjaUnifiedAuthModal> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 11),
                   // Option 2: Custom Email Unified Login / Registration
                   SizedBox(
                     height: 46,
@@ -378,6 +523,7 @@ class _InjaUnifiedAuthModalState extends State<InjaUnifiedAuthModal> {
                           ? null
                           : () => setState(() {
                                 _errorText = null;
+                                _infoText = null;
                                 _step = _AuthStep.enterEmail;
                               }),
                       style: OutlinedButton.styleFrom(
@@ -395,6 +541,154 @@ class _InjaUnifiedAuthModalState extends State<InjaUnifiedAuthModal> {
                           fontWeight: FontWeight.w700,
                           color: p.fg,
                         ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 11),
+                  // Option 3: Mobile Number SMS OTP Login / Registration
+                  SizedBox(
+                    height: 46,
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('auth_phone_choose_btn'),
+                      onPressed: _busy
+                          ? null
+                          : () => setState(() {
+                                _errorText = null;
+                                _infoText = null;
+                                _step = _AuthStep.enterPhone;
+                              }),
+                      style: OutlinedButton.styleFrom(
+                        side: BorderSide(color: p.borderStrong, width: 1.3),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      icon: Icon(Icons.smartphone_rounded, color: p.cyan, size: 19),
+                      label: Text(
+                        _s.t('login_with_phone'),
+                        style: TextStyle(
+                          fontFamily: InjaTheme.fontFamilyFa,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: p.fg,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+
+                if (_step == _AuthStep.enterPhone) ...[
+                  TextField(
+                    key: const ValueKey('auth_phone_input'),
+                    controller: _phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    textDirection: TextDirection.ltr,
+                    onSubmitted: (_) => _handleRequestPhoneOtp(),
+                    decoration: InputDecoration(
+                      labelText: _isFa ? 'شماره همراه' : 'Mobile number',
+                      hintText: '09123456789',
+                      prefixIcon: const Icon(Icons.smartphone_rounded, size: 18),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton(
+                    key: const ValueKey('auth_phone_continue_btn'),
+                    onPressed: _busy ? null : _handleRequestPhoneOtp,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: p.violet,
+                      minimumSize: const Size.fromHeight(44),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    child: _busy
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : Text(
+                            _isFa ? 'ارسال کد تایید پیامکی' : 'Send SMS Code',
+                            style: const TextStyle(
+                              fontFamily: InjaTheme.fontFamilyFa,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                  ),
+                  const SizedBox(height: 6),
+                  TextButton(
+                    onPressed: _busy ? null : _resetToChooseMethod,
+                    child: Text(
+                      _isFa ? 'بازگشت به روش‌های ورود' : 'Back to sign-in methods',
+                      style: TextStyle(
+                        fontFamily: InjaTheme.fontFamilyFa,
+                        fontSize: 12,
+                        color: p.fgMuted,
+                      ),
+                    ),
+                  ),
+                ],
+
+                if (_step == _AuthStep.phoneOtp) ...[
+                  TextField(
+                    key: const ValueKey('auth_phone_otp_input'),
+                    controller: _otpCtrl,
+                    keyboardType: TextInputType.number,
+                    maxLength: 6,
+                    textDirection: TextDirection.ltr,
+                    onSubmitted: (_) => _handleVerifyPhoneOtp(),
+                    decoration: InputDecoration(
+                      labelText: _isFa ? 'کد تایید پیامکی' : 'SMS verification code',
+                      counterText: '',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    key: const ValueKey('auth_phone_fullname_input'),
+                    controller: _nameCtrl,
+                    decoration: InputDecoration(
+                      labelText: _isFa ? 'نام نمایشی (اختیاری)' : 'Display name (optional)',
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton(
+                    key: const ValueKey('auth_phone_verify_btn'),
+                    onPressed: _busy ? null : _handleVerifyPhoneOtp,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: p.violet,
+                      minimumSize: const Size.fromHeight(44),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    child: _busy
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : Text(
+                            _isFa ? 'تایید و ورود به حساب' : 'Verify & Sign In',
+                            style: const TextStyle(
+                              fontFamily: InjaTheme.fontFamilyFa,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                  ),
+                  const SizedBox(height: 6),
+                  TextButton(
+                    onPressed: _busy
+                        ? null
+                        : () => setState(() {
+                              _step = _AuthStep.enterPhone;
+                              _errorText = null;
+                            }),
+                    child: Text(
+                      _isFa ? 'ویرایش شماره همراه' : 'Edit mobile number',
+                      style: TextStyle(
+                        fontFamily: InjaTheme.fontFamilyFa,
+                        fontSize: 12,
+                        color: p.fgMuted,
                       ),
                     ),
                   ),
@@ -431,6 +725,18 @@ class _InjaUnifiedAuthModalState extends State<InjaUnifiedAuthModal> {
                             child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                           )
                         : Text(_isFa ? 'ادامه' : 'Continue'),
+                  ),
+                  const SizedBox(height: 6),
+                  TextButton(
+                    onPressed: _busy ? null : _resetToChooseMethod,
+                    child: Text(
+                      _isFa ? 'بازگشت به روش‌های ورود' : 'Back to sign-in methods',
+                      style: TextStyle(
+                        fontFamily: InjaTheme.fontFamilyFa,
+                        fontSize: 12,
+                        color: p.fgMuted,
+                      ),
+                    ),
                   ),
                 ],
 

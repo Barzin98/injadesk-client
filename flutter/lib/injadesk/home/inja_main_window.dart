@@ -382,202 +382,206 @@ class _InjaMainWindowState extends State<InjaMainWindow>
 
   Widget _buildHeaderBar(BuildContext context, InjaPalette p, InjaStrings s) {
     final isFa = c.lang == InjaLang.fa;
-    final bar = Padding(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-      child: Row(
-        children: [
-          // Clickable brand logo -> opens https://injadesk.com (Spec §7.1)
-          InkWell(
-            key: const ValueKey('brand_logo_link'),
-            borderRadius: BorderRadius.circular(12),
-            onTap: () => c.onOpenExternalUrl?.call(kInjaDeskWebUrl),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  padding: const EdgeInsets.all(4),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: p.borderStrong),
-                  ),
-                  child: Image.asset(
-                    'assets/injadesk/app_icon.png',
-                    fit: BoxFit.contain,
-                    filterQuality: FilterQuality.high,
-                    errorBuilder: (_, __, ___) =>
-                        Icon(Icons.desktop_windows_rounded, size: 20, color: p.violet),
-                  ),
-                ),
-                const SizedBox(width: 9),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        if (isFa)
-                          ShaderMask(
-                            blendMode: BlendMode.srcIn,
-                            shaderCallback: (bounds) => LinearGradient(
-                              begin: Alignment.centerRight,
-                              end: Alignment.centerLeft,
-                              colors: [p.cyan, p.indigo, p.violet],
-                            ).createShader(
-                              Rect.fromLTWH(0, 0, bounds.width, bounds.height),
-                            ),
-                            child: const Text(
-                              kInjaDeskAppNameFa,
-                              style: TextStyle(
-                                fontFamily: InjaTheme.fontFamilyFa,
-                                fontSize: 16.5,
-                                fontWeight: FontWeight.w800,
-                                color: Colors.white,
-                              ),
-                            ),
-                          )
-                        else
-                          RichText(
-                            textDirection: TextDirection.ltr,
-                            text: TextSpan(
-                              style: const TextStyle(
-                                fontFamily: InjaTheme.fontFamilyFa,
-                                fontSize: 16.5,
-                                fontWeight: FontWeight.w800,
-                              ),
-                              children: [
-                                TextSpan(text: 'in', style: TextStyle(color: p.cyan)),
-                                TextSpan(text: 'Ja', style: TextStyle(color: p.violet)),
-                                TextSpan(text: 'Desk', style: TextStyle(color: p.fg)),
-                              ],
-                            ),
-                          ),
-                        if (c.isPortable) ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: p.amberSoft,
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(color: p.amber.withOpacity(0.5)),
-                            ),
-                            child: Text(
-                              isFa ? 'پرتابل' : 'Portable',
-                              style: TextStyle(
-                                fontFamily: InjaTheme.fontFamilyFa,
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                                color: p.amber,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
+    final bar = Directionality(
+      // Header layout stays permanently fixed across FA/EN switches:
+      // Left: Brand Logo + Name + Auth Button | Right: Lang + Theme + Settings + Window Controls
+      textDirection: TextDirection.ltr,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+        child: Row(
+          children: [
+            // Clickable brand logo -> opens https://injadesk.com (Spec §7.1)
+            InkWell(
+              key: const ValueKey('brand_logo_link'),
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => c.onOpenExternalUrl?.call(kInjaDeskWebUrl),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: p.borderStrong),
                     ),
-                  ],
+                    child: Image.asset(
+                      'assets/injadesk/app_icon.png',
+                      fit: BoxFit.contain,
+                      filterQuality: FilterQuality.high,
+                      errorBuilder: (_, __, ___) =>
+                          Icon(Icons.desktop_windows_rounded, size: 20, color: p.violet),
+                    ),
+                  ),
+                  const SizedBox(width: 9),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (isFa)
+                        ShaderMask(
+                          blendMode: BlendMode.srcIn,
+                          shaderCallback: (bounds) => LinearGradient(
+                            begin: Alignment.centerRight,
+                            end: Alignment.centerLeft,
+                            colors: [p.cyan, p.indigo, p.violet],
+                          ).createShader(
+                            Rect.fromLTWH(0, 0, bounds.width, bounds.height),
+                          ),
+                          child: const Text(
+                            kInjaDeskAppNameFa,
+                            textDirection: TextDirection.rtl,
+                            style: TextStyle(
+                              fontFamily: InjaTheme.fontFamilyFa,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                            ),
+                          ),
+                        )
+                      else
+                        RichText(
+                          textDirection: TextDirection.ltr,
+                          text: TextSpan(
+                            style: const TextStyle(
+                              fontFamily: InjaTheme.fontFamilyFa,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
+                            ),
+                            children: [
+                              TextSpan(text: 'in', style: TextStyle(color: p.cyan)),
+                              TextSpan(text: 'Ja', style: TextStyle(color: p.violet)),
+                              TextSpan(text: 'Desk', style: TextStyle(color: p.fg)),
+                            ],
+                          ),
+                        ),
+                      if (c.isPortable) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: p.amberSoft,
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: p.amber.withOpacity(0.5)),
+                          ),
+                          child: Text(
+                            isFa ? 'پرتابل' : 'Portable',
+                            style: TextStyle(
+                              fontFamily: InjaTheme.fontFamilyFa,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: p.amber,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+
+            // Unified Auth / Profile Menu always anchored next to brand name on the left
+            if (!c.isPortable) ...[
+              const SizedBox(width: 14),
+              _buildAuthButton(context, p, s),
+            ],
+
+            const Spacer(),
+
+            // Language Switch (FA / EN)
+            Tooltip(
+              message: isFa ? 'Switch to English' : 'تغییر به فارسی',
+              child: OutlinedButton(
+                key: const ValueKey('header_lang_toggle'),
+                onPressed: c.toggleLang,
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(44, 32),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  side: BorderSide(color: p.borderStrong),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 ),
-              ],
-            ),
-          ),
-
-          const Spacer(),
-
-          // Unified Auth / Profile Menu (Spec §6 — strictly disabled in Portable edition)
-          if (!c.isPortable) _buildAuthButton(context, p, s),
-          const SizedBox(width: 8),
-
-          // Language Switch (FA / EN)
-          Tooltip(
-            message: isFa ? 'Switch to English' : 'تغییر به فارسی',
-            child: OutlinedButton(
-              key: const ValueKey('header_lang_toggle'),
-              onPressed: c.toggleLang,
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size(44, 32),
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                side: BorderSide(color: p.borderStrong),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              ),
-              child: Text(
-                isFa ? 'EN' : 'FA',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w800,
-                  color: p.fg,
+                child: Text(
+                  isFa ? 'EN' : 'FA',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: p.fg,
+                  ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(width: 6),
+            const SizedBox(width: 6),
 
-          // Light / Dark Theme Toggle
-          Tooltip(
-            message: c.isDark
-                ? (isFa ? 'تم روشن' : 'Light Mode')
-                : (isFa ? 'تم تیره' : 'Dark Mode'),
-            child: IconButton(
-              key: const ValueKey('header_theme_toggle'),
-              onPressed: c.toggleTheme,
-              constraints: const BoxConstraints.tightFor(width: 32, height: 32),
-              padding: EdgeInsets.zero,
-              style: IconButton.styleFrom(
-                backgroundColor: p.surfaceGlass,
-                side: BorderSide(color: p.border),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              ),
-              icon: Icon(
-                c.isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
-                size: 16,
-                color: c.isDark ? p.amber : p.indigo,
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-
-          // In-Window Settings Gear
-          Tooltip(
-            message: isFa ? 'تنظیمات' : 'Settings',
-            child: IconButton(
-              key: const ValueKey('header_settings_btn'),
-              onPressed: () => c.setViewMode(
-                c.viewMode == InjaMainViewMode.settings
-                    ? InjaMainViewMode.home
-                    : InjaMainViewMode.settings,
-              ),
-              constraints: const BoxConstraints.tightFor(width: 32, height: 32),
-              padding: EdgeInsets.zero,
-              style: IconButton.styleFrom(
-                backgroundColor: c.viewMode == InjaMainViewMode.settings
-                    ? p.violetSoft
-                    : p.surfaceGlass,
-                side: BorderSide(
-                  color: c.viewMode == InjaMainViewMode.settings ? p.violet : p.border,
+            // Light / Dark Theme Toggle
+            Tooltip(
+              message: c.isDark
+                  ? (isFa ? 'تم روشن' : 'Light Mode')
+                  : (isFa ? 'تم تیره' : 'Dark Mode'),
+              child: IconButton(
+                key: const ValueKey('header_theme_toggle'),
+                onPressed: c.toggleTheme,
+                constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+                padding: EdgeInsets.zero,
+                style: IconButton.styleFrom(
+                  backgroundColor: p.surfaceGlass,
+                  side: BorderSide(color: p.border),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 ),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              ),
-              icon: Icon(
-                Icons.settings_rounded,
-                size: 17,
-                color: c.viewMode == InjaMainViewMode.settings ? p.violet : p.fgSecondary,
+                icon: Icon(
+                  c.isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+                  size: 16,
+                  color: c.isDark ? p.amber : p.indigo,
+                ),
               ),
             ),
-          ),
+            const SizedBox(width: 6),
 
-          if (widget.showWindowControls) ...[
-            const SizedBox(width: 10),
-            Container(width: 1, height: 22, color: p.border),
-            const SizedBox(width: 10),
-            InjaWindowControlsBar(
-              strings: s,
-              palette: p,
-              onCloseToTray: () => c.onHideToTray?.call(),
-              onMinimize: () => c.onMinimizeWindow?.call(),
-              onFullExitConfirmed: () async => await c.onFullExit?.call(),
-              onCleanRestart: () async => await c.onCleanRestart?.call(),
+            // In-Window Settings Gear
+            Tooltip(
+              message: isFa ? 'تنظیمات' : 'Settings',
+              child: IconButton(
+                key: const ValueKey('header_settings_btn'),
+                onPressed: () => c.setViewMode(
+                  c.viewMode == InjaMainViewMode.settings
+                      ? InjaMainViewMode.home
+                      : InjaMainViewMode.settings,
+                ),
+                constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+                padding: EdgeInsets.zero,
+                style: IconButton.styleFrom(
+                  backgroundColor: c.viewMode == InjaMainViewMode.settings
+                      ? p.violetSoft
+                      : p.surfaceGlass,
+                  side: BorderSide(
+                    color: c.viewMode == InjaMainViewMode.settings ? p.violet : p.border,
+                  ),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                icon: Icon(
+                  Icons.settings_rounded,
+                  size: 17,
+                  color: c.viewMode == InjaMainViewMode.settings ? p.violet : p.fgSecondary,
+                ),
+              ),
             ),
+
+            if (widget.showWindowControls) ...[
+              const SizedBox(width: 10),
+              Container(width: 1, height: 22, color: p.border),
+              const SizedBox(width: 10),
+              InjaWindowControlsBar(
+                strings: s,
+                palette: p,
+                onCloseToTray: () => c.onHideToTray?.call(),
+                onMinimize: () => c.onMinimizeWindow?.call(),
+                onFullExitConfirmed: () async => await c.onFullExit?.call(),
+                onCleanRestart: () async => await c.onCleanRestart?.call(),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
     return (widget.titleBarWrapper ?? (Widget w) => w)(bar);
@@ -585,38 +589,43 @@ class _InjaMainWindowState extends State<InjaMainWindow>
 
   Widget _buildAuthButton(BuildContext context, InjaPalette p, InjaStrings s) {
     if (!c.isLoggedIn) {
-      return FilledButton.icon(
-        key: const ValueKey('header_login_btn'),
-        onPressed: widget.onOpenLoginModal,
-        style: FilledButton.styleFrom(
-          backgroundColor: p.violetSoft,
-          foregroundColor: p.violet,
-          elevation: 0,
-          minimumSize: const Size(0, 32),
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-            side: BorderSide(color: p.violet.withOpacity(0.35)),
+      return Directionality(
+        textDirection: s.direction,
+        child: FilledButton.icon(
+          key: const ValueKey('header_login_btn'),
+          onPressed: widget.onOpenLoginModal,
+          style: FilledButton.styleFrom(
+            backgroundColor: p.violetSoft,
+            foregroundColor: p.violet,
+            elevation: 0,
+            minimumSize: const Size(0, 32),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+              side: BorderSide(color: p.violet.withOpacity(0.35)),
+            ),
           ),
-        ),
-        icon: const Icon(Icons.person_outline_rounded, size: 16),
-        label: Text(
-          s.t('login_register'),
-          style: const TextStyle(
-            fontFamily: InjaTheme.fontFamilyFa,
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
+          icon: const Icon(Icons.person_outline_rounded, size: 16),
+          label: Text(
+            s.t('login_register'),
+            style: const TextStyle(
+              fontFamily: InjaTheme.fontFamilyFa,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+            ),
           ),
         ),
       );
     }
 
-    return PopupMenuButton<String>(
-      key: const ValueKey('header_profile_menu'),
-      offset: const Offset(0, 38),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      color: p.surface,
-      onSelected: (value) async {
+    return Directionality(
+      textDirection: s.direction,
+      child: PopupMenuButton<String>(
+        key: const ValueKey('header_profile_menu'),
+        offset: const Offset(0, 38),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        color: p.surface,
+        onSelected: (value) async {
         if (value == 'panel') {
           await widget.onOpenMyPanelSso?.call();
         } else if (value == 'logout') {
@@ -675,6 +684,7 @@ class _InjaMainWindowState extends State<InjaMainWindow>
           ],
         ),
       ),
+      ),
     );
   }
 
@@ -682,15 +692,15 @@ class _InjaMainWindowState extends State<InjaMainWindow>
     return Column(
       key: const ValueKey('view_home'),
       children: [
-        // TOP ROW: Strict visual separation of My Device ID Card (42%) vs Target Input Card (58%)
+        // TOP ROW: Strict visual separation of My Device ID Card (43%) vs Target Input Card (57%)
         SizedBox(
-          height: 228,
+          height: 242,
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(flex: 42, child: _buildMyIdentityCard(context, p, s)),
+              Expanded(flex: 43, child: _buildMyIdentityCard(context, p, s)),
               const SizedBox(width: 14),
-              Expanded(flex: 58, child: _buildTargetConnectCard(context, p, s)),
+              Expanded(flex: 57, child: _buildTargetConnectCard(context, p, s)),
             ],
           ),
         ),
@@ -706,36 +716,39 @@ class _InjaMainWindowState extends State<InjaMainWindow>
     );
   }
 
-  /// My Device ID Card (Compact, calm, selectable ID, conditional alias, readable password).
+  /// My Device ID Card (Bold title, localized generating state, +2 larger ID & password).
   Widget _buildMyIdentityCard(BuildContext context, InjaPalette p, InjaStrings s) {
     final isFa = c.lang == InjaLang.fa;
-    final formattedId = c.myFormattedId.isNotEmpty ? c.myFormattedId : '— — — — —';
+    final isGenerating = c.isGeneratingId;
+    final formattedId = c.myFormattedId;
     final visibleAlias = c.myVisibleAliasPhrase;
 
     return InjaTheme.glassCard(
       palette: p,
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Row(
             children: [
-              Icon(Icons.computer_rounded, size: 16, color: p.indigo),
-              const SizedBox(width: 6),
-              Text(
-                s.t('my_id_card_title'),
-                style: TextStyle(
-                  fontFamily: InjaTheme.fontFamilyFa,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: p.fgMuted,
+              Icon(Icons.computer_rounded, size: 22, color: p.indigo),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  s.t('my_id_card_title'),
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: InjaTheme.fontFamilyFa,
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w800,
+                    color: p.fg,
+                  ),
                 ),
               ),
-              const Spacer(),
               Container(
-                width: 8,
-                height: 8,
+                width: 9,
+                height: 9,
                 decoration: BoxDecoration(
                   color: c.serviceReady ? p.emerald : p.amber,
                   shape: BoxShape.circle,
@@ -743,53 +756,91 @@ class _InjaMainWindowState extends State<InjaMainWindow>
               ),
             ],
           ),
-          const SizedBox(height: 8),
 
-          // 10-digit ID in 2-digit groups + dedicated Copy ID button
+          // 10-digit ID in 2-digit groups (or localized right-aligned generating status) + Copy ID button
           Row(
             children: [
               Expanded(
-                child: Directionality(
-                  textDirection: TextDirection.ltr,
-                  child: SelectableText(
-                    formattedId,
-                    key: const ValueKey('my_id_value'),
-                    style: TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 20,
-                      letterSpacing: 0.6,
-                      fontWeight: FontWeight.w800,
-                      color: p.fg,
-                    ),
-                  ),
-                ),
+                child: isGenerating
+                    ? Align(
+                        alignment: isFa ? Alignment.centerRight : Alignment.centerLeft,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: p.indigo,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                s.t('generating_id'),
+                                key: const ValueKey('my_id_value'),
+                                textDirection: s.direction,
+                                textAlign: isFa ? TextAlign.right : TextAlign.left,
+                                style: TextStyle(
+                                  fontFamily: InjaTheme.fontFamilyFa,
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: p.indigo,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    : Align(
+                        alignment: isFa ? Alignment.centerRight : Alignment.centerLeft,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: isFa ? Alignment.centerRight : Alignment.centerLeft,
+                          child: Directionality(
+                            textDirection: TextDirection.ltr,
+                            child: SelectableText(
+                              formattedId,
+                              key: const ValueKey('my_id_value'),
+                              style: TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 25,
+                                letterSpacing: 1.0,
+                                fontWeight: FontWeight.w900,
+                                color: p.fg,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
               ),
+              const SizedBox(width: 6),
               IconButton(
                 key: const ValueKey('copy_my_id_btn'),
                 tooltip: s.t('copy_code'),
-                onPressed: c.myNumericId.isEmpty
+                onPressed: isGenerating
                     ? null
                     : () => _copyWithSnack(
                           context,
                           formattedId,
                           isFa ? 'کد ۱۰ رقمی کپی شد' : '10-digit ID copied',
                         ),
-                constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+                constraints: const BoxConstraints.tightFor(width: 34, height: 34),
                 padding: EdgeInsets.zero,
                 style: IconButton.styleFrom(
                   backgroundColor: p.bgSubtle,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
                 ),
-                icon: Icon(Icons.copy_rounded, size: 15, color: p.indigo),
+                icon: Icon(Icons.copy_rounded, size: 17, color: p.indigo),
               ),
             ],
           ),
-          const SizedBox(height: 6),
 
           // 3-word Persian alias (ONLY when signed in and non-portable) OR Login prompt
           if (visibleAlias != null && visibleAlias.isNotEmpty)
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
                 color: p.violetSoft,
                 borderRadius: BorderRadius.circular(10),
@@ -802,7 +853,7 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                       key: const ValueKey('my_alias_value'),
                       style: TextStyle(
                         fontFamily: InjaTheme.fontFamilyFa,
-                        fontSize: 12.5,
+                        fontSize: 13.5,
                         fontWeight: FontWeight.w700,
                         color: p.violet,
                       ),
@@ -816,9 +867,9 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                       visibleAlias,
                       isFa ? 'عبارت سه‌کلمه‌ای کپی شد' : '3-word phrase copied',
                     ),
-                    constraints: const BoxConstraints.tightFor(width: 26, height: 26),
+                    constraints: const BoxConstraints.tightFor(width: 28, height: 28),
                     padding: EdgeInsets.zero,
-                    icon: Icon(Icons.copy_all_rounded, size: 15, color: p.violet),
+                    icon: Icon(Icons.copy_all_rounded, size: 16, color: p.violet),
                   ),
                 ],
               ),
@@ -838,7 +889,7 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                 ),
                 child: Row(
                   children: [
-                    Icon(Icons.lock_outline_rounded, size: 14, color: p.fgMuted),
+                    Icon(Icons.lock_outline_rounded, size: 15, color: p.fgMuted),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
@@ -849,7 +900,7 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                             : s.t('login_to_view_alias'),
                         style: TextStyle(
                           fontFamily: InjaTheme.fontFamilyFa,
-                          fontSize: 11,
+                          fontSize: 11.5,
                           fontWeight: FontWeight.w600,
                           color: c.isPortable ? p.fgMuted : p.indigo,
                         ),
@@ -860,24 +911,30 @@ class _InjaMainWindowState extends State<InjaMainWindow>
               ),
             ),
 
-          const SizedBox(height: 8),
-
-          // Readable 10-char Temporary Password (`HM128 - GR569`)
+          // Readable 10-char Temporary Password (`HM128 - GR569`) — +2 sizes larger
           Row(
             children: [
-              Icon(Icons.key_rounded, size: 14, color: p.fgMuted),
-              const SizedBox(width: 6),
+              Icon(Icons.key_rounded, size: 19, color: p.fgMuted),
+              const SizedBox(width: 8),
               Expanded(
-                child: Directionality(
-                  textDirection: TextDirection.ltr,
-                  child: SelectableText(
-                    c.myTempPassword,
-                    key: const ValueKey('my_password_value'),
-                    style: TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w700,
-                      color: p.fgSecondary,
+                child: Align(
+                  alignment: isFa ? Alignment.centerRight : Alignment.centerLeft,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: isFa ? Alignment.centerRight : Alignment.centerLeft,
+                    child: Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: SelectableText(
+                        c.myTempPassword,
+                        key: const ValueKey('my_password_value'),
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 18,
+                          letterSpacing: 0.6,
+                          fontWeight: FontWeight.w800,
+                          color: p.fg,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -886,9 +943,9 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                 key: const ValueKey('refresh_password_btn'),
                 tooltip: isFa ? 'تولید رمز جدید' : 'Regenerate password',
                 onPressed: () => c.refreshTempPassword(),
-                constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+                constraints: const BoxConstraints.tightFor(width: 32, height: 32),
                 padding: EdgeInsets.zero,
-                icon: Icon(Icons.autorenew_rounded, size: 15, color: p.fgMuted),
+                icon: Icon(Icons.autorenew_rounded, size: 18, color: p.fgMuted),
               ),
               IconButton(
                 key: const ValueKey('copy_my_password_btn'),
@@ -898,9 +955,9 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                   c.myTempPassword,
                   isFa ? 'رمز اتصال کپی شد' : 'Password copied',
                 ),
-                constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+                constraints: const BoxConstraints.tightFor(width: 32, height: 32),
                 padding: EdgeInsets.zero,
-                icon: Icon(Icons.copy_rounded, size: 14, color: p.fgMuted),
+                icon: Icon(Icons.copy_rounded, size: 17, color: p.fgMuted),
               ),
             ],
           ),
@@ -927,23 +984,26 @@ class _InjaMainWindowState extends State<InjaMainWindow>
         children: [
           Row(
             children: [
-              Icon(Icons.rocket_launch_rounded, size: 18, color: p.violet),
-              const SizedBox(width: 7),
-              Text(
-                s.t('target_input_hint'),
-                style: TextStyle(
-                  fontFamily: InjaTheme.fontFamilyFa,
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w800,
-                  color: p.fg,
+              Icon(Icons.rocket_launch_rounded, size: 26, color: p.violet),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Text(
+                  s.t('target_input_hint'),
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: InjaTheme.fontFamilyFa,
+                    fontSize: 18.5,
+                    fontWeight: FontWeight.w900,
+                    color: p.fg,
+                  ),
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 8),
               // Dual Checkmark Status Indicator (Tick #1 Damm/format, Tick #2 Online)
               _buildDualCheckmarks(p, s, v),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
 
           // Larger Target Input Field — ALWAYS empty on startup, NO copy button, Smart RTL/LTR Caret
           Row(
@@ -957,10 +1017,10 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                     onChanged: c.onTargetInputChanged,
                     onSubmitted: (_) => _triggerConnect(),
                     cursorColor: p.violet,
-                    cursorWidth: 2.6,
+                    cursorWidth: 2.8,
                     style: TextStyle(
                       fontFamily: InjaTheme.fontFamilyFa,
-                      fontSize: 17,
+                      fontSize: 19,
                       fontWeight: FontWeight.w700,
                       color: p.fg,
                     ),
@@ -968,13 +1028,13 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                       hintText: s.t('target_input_placeholder'),
                       hintStyle: TextStyle(
                         fontFamily: InjaTheme.fontFamilyFa,
-                        fontSize: 13.5,
+                        fontSize: 14.5,
                         fontWeight: FontWeight.w500,
                         color: p.fgMuted,
                       ),
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 14,
-                        vertical: 14,
+                        vertical: 15,
                       ),
                       suffixIcon: _targetCtrl.text.isNotEmpty
                           ? IconButton(
@@ -982,7 +1042,7 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                                 _targetCtrl.clear();
                                 c.onTargetInputChanged('');
                               },
-                              icon: Icon(Icons.clear_rounded, size: 17, color: p.fgMuted),
+                              icon: Icon(Icons.clear_rounded, size: 18, color: p.fgMuted),
                             )
                           : null,
                     ),
@@ -991,7 +1051,7 @@ class _InjaMainWindowState extends State<InjaMainWindow>
               ),
               const SizedBox(width: 10),
               SizedBox(
-                height: 50,
+                height: 54,
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: v.canConnect ? p.brandGradient : null,

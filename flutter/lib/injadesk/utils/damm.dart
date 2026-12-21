@@ -64,6 +64,13 @@ bool _isAllAsciiDigits(String s) {
   return true;
 }
 
+/// Returns true only when [raw] normalizes to a pure 5-12 digit numeric peer ID
+/// (rejecting localized placeholders such as "Generating ..." or "در حال تولید...").
+bool isValidRawNumericId(String raw) {
+  final norm = normalizeNumericId(raw);
+  return norm.length >= 5 && norm.length <= 12 && _isAllAsciiDigits(norm);
+}
+
 /// Computes the Damm check digit for a 9-digit prefix.
 String? computeDammCheckDigit(String prefix9) {
   final norm = normalizeNumericId(prefix9);

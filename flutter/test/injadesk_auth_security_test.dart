@@ -200,4 +200,112 @@ void main() {
       ctrl.dispose();
     },
   );
+
+  testWidgets(
+    'InjaUnifiedAuthModal supports 3rd option Mobile Number SMS OTP and allocateIdentity uses device_uuid contract',
+    (WidgetTester tester) async {
+      Map<String, dynamic>? allocatedPayload;
+      final mockHttp = MockClient((req) async {
+        if (req.url.path.endsWith('/identity/allocate')) {
+          allocatedPayload = jsonDecode(req.body) as Map<String, dynamic>;
+          return http.Response.bytes(
+            utf8.encode(jsonEncode({
+              'numeric_id': '2532709641',
+              'formatted_id': '25 32 70 96 41',
+              'alias_locked': true,
+              'is_ephemeral_portable': false,
+            })),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path.endsWith('/auth/otp/request')) {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          expect(body['phone'], '09123456789');
+          return http.Response.bytes(
+            utf8.encode(jsonEncode({
+              'phone': '09123456789',
+              'expires_in_sec': 120,
+              'message_fa': 'کد تایید به شماره موبایل شما ارسال شد.',
+            })),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path.endsWith('/auth/otp/verify')) {
+          return http.Response.bytes(
+            utf8.encode(jsonEncode({
+              'access_token': 'phone-jwt-999',
+              'user': {'full_name': 'کاربر موبایل', 'phone': '09123456789'},
+            })),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{}', 404);
+      });
+
+      final api = InjaApiService(client: mockHttp);
+
+      // Verify Go API contract keys for /api/v1/identity/allocate
+      final alloc = await api.allocateIdentity(
+        deviceFingerprint: 'win-uuid-1234',
+        isEphemeralPortable: false,
+      );
+      expect(allocatedPayload?['device_uuid'], 'win-uuid-1234');
+      expect(allocatedPayload?['is_portable'], false);
+      expect(alloc?.numericId, '2532709641');
+
+      InjaAuthSession? authenticated;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: InjaTheme.build(Brightness.light),
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => ElevatedButton(
+                onPressed: () {
+                  showDialog<void>(
+                    context: ctx,
+                    builder: (_) => InjaUnifiedAuthModal(
+                      api: api,
+                      lang: InjaLang.fa,
+                      deviceUuid: 'win-uuid-1234',
+                      onAuthenticated: (s) async => authenticated = s,
+                    ),
+                  );
+                },
+                child: const Text('OPEN_PHONE_AUTH'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('OPEN_PHONE_AUTH'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('ورود با شماره همراه'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('auth_phone_choose_btn')));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('auth_phone_input')),
+        '۰۹۱۲۳۴۵۶۷۸۹',
+      );
+      await tester.tap(find.byKey(const ValueKey('auth_phone_continue_btn')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('auth_phone_otp_input')), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey('auth_phone_otp_input')),
+        '۱۲۳۴۵۶',
+      );
+      await tester.tap(find.byKey(const ValueKey('auth_phone_verify_btn')));
+      await tester.pumpAndSettle();
+
+      expect(authenticated, isNotNull);
+      expect(authenticated!.accessToken, 'phone-jwt-999');
+      expect(authenticated!.userName, 'کاربر موبایل');
+    },
+  );
 }
