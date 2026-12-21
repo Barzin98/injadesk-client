@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/injadesk/i18n/inja_strings.dart';
-import 'package:flutter_hbb/injadesk/services/inja_api_service.dart';
 import 'package:flutter_hbb/injadesk/settings/inja_settings_view.dart';
 import 'package:flutter_hbb/injadesk/state/inja_app_controller.dart';
 import 'package:flutter_hbb/injadesk/theme/inja_theme.dart';

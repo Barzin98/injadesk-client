@@ -208,10 +208,45 @@ def draw_remote_shortcut_icon(master_icon: Image.Image, size: int = 512) -> Imag
     return canvas
 
 
-def draw_squircle_app_icon(master_icon: Image.Image, size: int = 512) -> Image.Image:
-    """Renders the official master app icon centered cleanly with comfortable breathing padding."""
+def draw_circular_white_app_icon(master_icon: Image.Image, size: int = 512) -> Image.Image:
+    """
+    Renders the Windows/Desktop shortcut & executable icon with a crisp solid pure-white
+    circular background (`#FFFFFF`) and the official `iD` brand logo enlarged to the
+    maximum optically safe fill inside the circle (4x supersampled for razor-sharp edges
+    from 16x16 taskbar icons up to 256x256 desktop shortcuts on any wallpaper).
+    """
+    scale = 4
+    s = size * scale
+    canvas = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(canvas)
+
+    # Fill 97% of the icon canvas with a crisp solid white circle + subtle hairline rim
+    pad = int(round(s * 0.015))
+    rim_w = max(4, int(round(s * 0.008)))
+    draw.ellipse(
+        [pad, pad, s - pad - 1, s - pad - 1],
+        fill=(255, 255, 255, 255),
+        outline=(226, 232, 240, 255),
+        width=rim_w,
+    )
+
+    # Enlarge the brand glyph to the maximum balanced fill that stays cleanly inside the circle.
+    # Tight bounding-box width/height of `iD` has diagonal corners; 75% width fits edge-to-edge
+    # inside a 97% circle with crisp visual dominance and zero clipping.
+    glyph_w = int(round(s * 0.74))
+    glyph = master_icon.resize((glyph_w, glyph_w), Image.Resampling.LANCZOS)
+    # Slight rightward optical shift (+1%) balances the visual weight of the bold 'D' vs thin 'i'
+    gx = (s - glyph_w) // 2 + int(round(s * 0.008))
+    gy = (s - glyph_w) // 2
+    canvas.alpha_composite(glyph, (gx, gy))
+
+    return canvas.resize((size, size), Image.Resampling.LANCZOS)
+
+
+def draw_transparent_ui_logo(master_icon: Image.Image, size: int = 512) -> Image.Image:
+    """Renders a clean transparent-background brand logo for in-app Flutter UI cards."""
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    target = int(size * 0.86)
+    target = int(round(size * 0.92))
     resized = master_icon.resize((target, target), Image.Resampling.LANCZOS)
     offset = (size - target) // 2
     canvas.alpha_composite(resized, (offset, offset))
@@ -230,11 +265,12 @@ def main() -> None:
         raise FileNotFoundError(f"Missing master icon: {master_png_path}")
 
     master_raw = strip_outer_white_background(Image.open(master_png_path))
-    app_master = draw_squircle_app_icon(master_raw, 512)
+    app_master = draw_circular_white_app_icon(master_raw, 512)
+    ui_logo = draw_transparent_ui_logo(master_raw, 512)
 
     FLUTTER_INJA_ASSETS.mkdir(parents=True, exist_ok=True)
 
-    # 1. Windows multi-size app_icon.ico and res/icon.ico
+    # 1. Windows multi-size app_icon.ico and res/icon.ico (solid white circular badge + enlarged logo)
     save_ico(app_master, WIN_RES_DIR / "app_icon.ico", ICO_SIZES)
     save_ico(app_master, RES_DIR / "icon.ico", ICO_SIZES)
 
@@ -261,14 +297,15 @@ def main() -> None:
         FLUTTER_INJA_ASSETS / "shortcut_remote.png"
     )
 
-    # 4. Linux / macOS / Desktop standard PNG icon sizes
+    # 4. Linux / macOS / Desktop standard PNG icon sizes + Flutter UI logos
     app_master.save(RES_DIR / "icon.png")
     app_master.resize((512, 512), Image.Resampling.LANCZOS).save(RES_DIR / "mac-icon.png")
     app_master.resize((256, 256), Image.Resampling.LANCZOS).save(RES_DIR / "128x128@2x.png")
     app_master.resize((128, 128), Image.Resampling.LANCZOS).save(RES_DIR / "128x128.png")
     app_master.resize((64, 64), Image.Resampling.LANCZOS).save(RES_DIR / "64x64.png")
     app_master.resize((32, 32), Image.Resampling.LANCZOS).save(RES_DIR / "32x32.png")
-    app_master.resize((256, 256), Image.Resampling.LANCZOS).save(FLUTTER_INJA_ASSETS / "app_icon.png")
+    ui_logo.resize((256, 256), Image.Resampling.LANCZOS).save(FLUTTER_INJA_ASSETS / "app_icon.png")
+    app_master.resize((256, 256), Image.Resampling.LANCZOS).save(FLUTTER_INJA_ASSETS / "app_icon_circle.png")
 
     # 5. Android launcher mipmaps (ready for Sub-Phase 4.6)
     android_mipmaps = {

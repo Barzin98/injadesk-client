@@ -1336,8 +1336,6 @@ pub fn lock_screen() {
     }
 }
 
-const IS1: &str = "{54E86BC2-6C85-41F3-A9EB-1A94AC9B1F93}_is1";
-
 fn get_subkey(name: &str, wow: bool) -> String {
     let tmp = format!(
         "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{}",
@@ -1353,14 +1351,6 @@ fn get_subkey(name: &str, wow: bool) -> String {
 fn get_valid_subkey() -> String {
     let app_name = crate::get_app_name();
     let subkey = format!("{HKLM_PREFIX}Software\\{app_name}\\InstallState\\{app_name}");
-    if !get_reg_of(&subkey, "InstallLocation").is_empty() {
-        return subkey;
-    }
-    let subkey = get_subkey(IS1, false);
-    if !get_reg_of(&subkey, "InstallLocation").is_empty() {
-        return subkey;
-    }
-    let subkey = get_subkey(IS1, true);
     if !get_reg_of(&subkey, "InstallLocation").is_empty() {
         return subkey;
     }
@@ -1665,6 +1655,8 @@ fn get_after_install(
 }
 
 pub fn install_me(options: &str, path: String, silent: bool, debug: bool) -> ResultType<()> {
+    // Ensure fresh/repair installations always re-enable the Windows service & system tray.
+    Config::set_option("stop-service".into(), "".into());
     // MSI and EXE installations use different registry layouts, so MSI-to-EXE upgrades are not supported.
     let (installed_subkey, _, _, _) = get_install_info();
     if get_windows_installer_state(&installed_subkey)? == Some(true) {
@@ -1860,7 +1852,10 @@ copy /Y \"{tmp_path}\\Uninstall {app_name}.lnk\" \"{path}\\\"
         debug,
         "install",
     )?;
-    run_after_run_cmds(silent);
+    // Always start tray right away; interactive Flutter installer launches the main window
+    // cleanly once the 10-second completion screen finishes or the user clicks Close & Launch.
+    let _ = silent;
+    run_after_run_cmds(true);
     Ok(())
 }
 
@@ -4153,18 +4148,58 @@ sc start {app_name}
 }
 
 fn run_after_run_cmds(silent: bool) {
-    let (_, _, _, exe) = get_install_info();
+    let (_, path, _, exe) = get_install_info();
+    let work_dir = std::path::Path::new(&exe)
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from(&path));
     if !silent {
-        log::debug!("Spawn new window");
-        allow_err!(std::process::Command::new("cmd")
-            .args(&["/c", "timeout", "/t", "2", "&", &format!("{exe}")])
-            .creation_flags(winapi::um::winbase::CREATE_NO_WINDOW)
-            .spawn());
+        log::debug!("Spawn new window directly: {exe}");
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.current_dir(&work_dir);
+        cmd.env(SET_FOREGROUND_WINDOW, "1");
+        allow_err!(cmd.spawn());
     }
     if Config::get_option("stop-service") != "Y" {
-        allow_err!(std::process::Command::new(&exe).arg("--tray").spawn());
+        let mut tray_cmd = std::process::Command::new(&exe);
+        tray_cmd.arg("--tray").current_dir(&work_dir);
+        allow_err!(tray_cmd.spawn());
     }
     std::thread::sleep(std::time::Duration::from_millis(300));
+}
+
+/// Clean Full Exit & Stop for Windows system tray:
+/// Stops the background service (if running) and terminates all inJaDesk processes
+/// WITHOUT deleting the Windows service or Startup shortcut so re-launching inJaDesk
+/// immediately restores both the app window and system tray icon.
+/// Returns `true` if cancelled/failed so the caller keeps the tray visible.
+pub fn full_exit_stop_all() -> bool {
+    let app_name = crate::get_app_name();
+    let filter = format!(" /FI \"PID ne {}\"", get_current_pid());
+    if is_self_service_running() {
+        let cmds = format!(
+            "
+chcp 65001
+sc stop {app_name}
+taskkill /F /IM {broker_exe}
+taskkill /F /IM {app_name}.exe{filter}
+",
+            app_name = app_name,
+            broker_exe = WIN_TOPMOST_INJECTED_PROCESS_EXE,
+            filter = filter,
+        );
+        if let Err(err) = run_cmds(cmds, false, "stop") {
+            log::debug!("full_exit_stop_all cancelled/failed: {err}");
+            return true;
+        }
+    } else {
+        let pid_filter = format!("PID ne {}", get_current_pid());
+        let _ = std::process::Command::new("taskkill")
+            .args(&["/F", "/IM", &format!("{app_name}.exe"), "/FI", &pid_filter])
+            .creation_flags(winapi::um::winbase::CREATE_NO_WINDOW)
+            .status();
+    }
+    std::process::exit(0);
 }
 
 #[inline]

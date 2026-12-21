@@ -27,7 +27,29 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   if (auto result = service_control::HandleCommand(command_line)) {
     return static_cast<int>(*result);
   }
-  HINSTANCE hInstance = LoadLibraryA("injadesk_core.dll");
+
+  // Always anchor working directory and Flutter data path to the executable's own directory
+  // so Desktop/Start Menu/Tray shortcuts work reliably regardless of inherited CWD.
+  std::wstring exe_dir;
+  wchar_t exe_path_buf[MAX_PATH] = {0};
+  DWORD exe_len = ::GetModuleFileNameW(nullptr, exe_path_buf, MAX_PATH);
+  if (exe_len > 0 && exe_len < MAX_PATH) {
+    std::wstring exe_full(exe_path_buf, exe_len);
+    size_t slash = exe_full.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) {
+      exe_dir = exe_full.substr(0, slash);
+      ::SetCurrentDirectoryW(exe_dir.c_str());
+    }
+  }
+
+  HINSTANCE hInstance = nullptr;
+  if (!exe_dir.empty()) {
+    std::wstring dll_path = exe_dir + L"\\injadesk_core.dll";
+    hInstance = ::LoadLibraryW(dll_path.c_str());
+  }
+  if (!hInstance) {
+    hInstance = LoadLibraryA("injadesk_core.dll");
+  }
   if (!hInstance)
   {
     std::cout << "Failed to load injadesk_core.dll." << std::endl;
@@ -77,6 +99,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                     command_line_arguments.end(),
                     installParam),
         command_line_arguments.end());
+    rust_args.erase(
+        std::remove(rust_args.begin(), rust_args.end(), installParam),
+        rust_args.end());
   }
 
   std::wstring app_name = L"inJaDesk";
@@ -92,14 +117,17 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   HWND hwnd = ::FindWindowW(getWindowClassName(), app_name.c_str());
   if (hwnd != NULL) {
     // Allow multiple flutter instances when being executed by parameters
-    // contained in whitelists.
+    // contained in whitelists (including --install injected by rust_args).
     bool allow_multiple_instances = false;
     for (auto& whitelist_param : parameters_white_list) {
       allow_multiple_instances =
           allow_multiple_instances ||
           std::find(command_line_arguments.begin(),
                     command_line_arguments.end(),
-                    whitelist_param) != command_line_arguments.end();
+                    whitelist_param) != command_line_arguments.end() ||
+          std::find(rust_args.begin(),
+                    rust_args.end(),
+                    whitelist_param) != rust_args.end();
     }
     if (!allow_multiple_instances) {
       if (!command_line_arguments.empty()) {
@@ -115,8 +143,12 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
         DispatchToUniLinksDesktop(hwnd);
       } else {
         // Not called with arguments, or just open the app shortcut on desktop.
-        // So we just show the main window instead.
-        ::ShowWindow(hwnd, SW_NORMAL);
+        // Restore cleanly whether minimized or hidden to tray.
+        if (::IsIconic(hwnd)) {
+          ::ShowWindow(hwnd, SW_RESTORE);
+        } else {
+          ::ShowWindow(hwnd, SW_SHOW);
+        }
         ::SetForegroundWindow(hwnd);
       }
       return EXIT_FAILURE;
@@ -134,19 +166,25 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // plugins.
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
-  flutter::DartProject project(L"data");
+  std::wstring data_path = exe_dir.empty() ? std::wstring(L"data") : (exe_dir + L"\\data");
+  flutter::DartProject project(data_path);
+
+  // Merge Rust-derived args (e.g., --install for Setup wrapper) BEFORE detecting page mode
+  // so the Installer window always receives title "inJaDesk - Install" and never collides
+  // with FindWindowW(className, L"inJaDesk") when launching the newly installed app.
+  command_line_arguments.insert(command_line_arguments.end(), rust_args.begin(), rust_args.end());
+
   // connection manager hide icon from taskbar
   bool is_cm_page = false;
   auto cmParam = std::string("--cm");
   if (!command_line_arguments.empty() && command_line_arguments.front().compare(0, cmParam.size(), cmParam.c_str()) == 0) {
     is_cm_page = true;
   }
-  bool is_install_page = false;
-  if (!command_line_arguments.empty() && command_line_arguments.front().compare(0, installParam.size(), installParam.c_str()) == 0) {
-    is_install_page = true;
-  }
+  bool is_install_page =
+      std::find(command_line_arguments.begin(),
+                command_line_arguments.end(),
+                installParam) != command_line_arguments.end();
 
-  command_line_arguments.insert(command_line_arguments.end(), rust_args.begin(), rust_args.end());
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
   FlutterWindow window(project);

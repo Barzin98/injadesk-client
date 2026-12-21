@@ -395,17 +395,18 @@ class _InjaMainWindowState extends State<InjaMainWindow>
               mainAxisSize: MainAxisSize.min,
               children: [
                 Container(
-                  width: 34,
-                  height: 34,
+                  width: 36,
+                  height: 36,
                   padding: const EdgeInsets.all(4),
                   decoration: BoxDecoration(
-                    color: p.surface,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: p.border),
+                    color: Colors.white,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: p.borderStrong),
                   ),
                   child: Image.asset(
                     'assets/injadesk/app_icon.png',
                     fit: BoxFit.contain,
+                    filterQuality: FilterQuality.high,
                     errorBuilder: (_, __, ___) =>
                         Icon(Icons.desktop_windows_rounded, size: 20, color: p.violet),
                   ),
@@ -416,15 +417,42 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                   children: [
                     Row(
                       children: [
-                        Text(
-                          isFa ? kInjaDeskAppNameFa : kInjaDeskAppNameEn,
-                          style: TextStyle(
-                            fontFamily: InjaTheme.fontFamilyFa,
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.w800,
-                            color: p.fg,
+                        if (isFa)
+                          ShaderMask(
+                            blendMode: BlendMode.srcIn,
+                            shaderCallback: (bounds) => LinearGradient(
+                              begin: Alignment.centerRight,
+                              end: Alignment.centerLeft,
+                              colors: [p.cyan, p.indigo, p.violet],
+                            ).createShader(
+                              Rect.fromLTWH(0, 0, bounds.width, bounds.height),
+                            ),
+                            child: const Text(
+                              kInjaDeskAppNameFa,
+                              style: TextStyle(
+                                fontFamily: InjaTheme.fontFamilyFa,
+                                fontSize: 16.5,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.white,
+                              ),
+                            ),
+                          )
+                        else
+                          RichText(
+                            textDirection: TextDirection.ltr,
+                            text: TextSpan(
+                              style: const TextStyle(
+                                fontFamily: InjaTheme.fontFamilyFa,
+                                fontSize: 16.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                              children: [
+                                TextSpan(text: 'in', style: TextStyle(color: p.cyan)),
+                                TextSpan(text: 'Ja', style: TextStyle(color: p.violet)),
+                                TextSpan(text: 'Desk', style: TextStyle(color: p.fg)),
+                              ],
+                            ),
                           ),
-                        ),
                         if (c.isPortable) ...[
                           const SizedBox(width: 6),
                           Container(

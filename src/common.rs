@@ -902,8 +902,11 @@ pub fn run_me<T: AsRef<std::ffi::OsStr>>(args: Vec<T>) -> std::io::Result<std::p
             return std::process::Command::new(appimage_cmd).args(&args).spawn();
         }
     }
-    let cmd = std::env::current_exe()?;
-    let mut cmd = std::process::Command::new(cmd);
+    let exe_path = std::env::current_exe()?;
+    let mut cmd = std::process::Command::new(&exe_path);
+    if let Some(parent) = exe_path.parent() {
+        cmd.current_dir(parent);
+    }
     #[cfg(windows)]
     let mut force_foreground = false;
     #[cfg(windows)]
@@ -912,7 +915,7 @@ pub fn run_me<T: AsRef<std::ffi::OsStr>>(args: Vec<T>) -> std::io::Result<std::p
             .iter()
             .map(|x| x.as_ref().to_string_lossy())
             .collect::<Vec<_>>();
-        if arg_strs == vec!["--install"] || arg_strs == &["--noinstall"] {
+        if arg_strs.is_empty() || arg_strs == vec!["--install"] || arg_strs == &["--noinstall"] {
             cmd.env(crate::platform::SET_FOREGROUND_WINDOW, "1");
             force_foreground = true;
         }

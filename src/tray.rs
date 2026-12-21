@@ -242,6 +242,11 @@ fn make_tray() -> hbb_common::ResultType<()> {
                         .unwrap()
                         .as_mut()
                         .map(|t| t.set_visible(false));
+                    #[cfg(windows)]
+                    if !crate::platform::windows::full_exit_stop_all() {
+                        *control_flow = ControlFlow::Exit;
+                    }
+                    #[cfg(not(windows))]
                     if !crate::platform::uninstall_service(false, false) {
                         *control_flow = ControlFlow::Exit;
                     }

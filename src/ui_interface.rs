@@ -103,24 +103,38 @@ pub fn goto_install() {
     std::process::exit(0);
 }
 
+#[cfg(windows)]
+fn write_install_status(status: &str) {
+    let path = std::env::temp_dir().join("injadesk_install_status.txt");
+    let _ = std::fs::write(path, status);
+}
+
 #[inline]
 pub fn install_me(_options: String, _path: String, _silent: bool, _debug: bool) {
     #[cfg(windows)]
-    std::thread::spawn(move || {
-        if let Err(err) = crate::platform::windows::install_me(&_options, _path, _silent, _debug) {
-            log::error!("Installation failed: {err:#}");
-            if !_silent
-                && !err
-                    .downcast_ref::<::windows::core::Error>()
-                    .is_some_and(|err| {
-                        err.code() == ::windows::Win32::Foundation::ERROR_CANCELLED.to_hresult()
-                    })
-            {
-                crate::platform::windows::message_box(&format!("Installation failed:\n{err:#}!"));
+    {
+        write_install_status("running");
+        std::thread::spawn(move || {
+            match crate::platform::windows::install_me(&_options, _path, _silent, _debug) {
+                Ok(()) => {
+                    write_install_status("done");
+                }
+                Err(err) => {
+                    log::error!("Installation failed: {err:#}");
+                    let is_cancelled = err
+                        .downcast_ref::<::windows::core::Error>()
+                        .is_some_and(|e| {
+                            e.code() == ::windows::Win32::Foundation::ERROR_CANCELLED.to_hresult()
+                        });
+                    if is_cancelled {
+                        write_install_status("cancelled");
+                    } else {
+                        write_install_status(&format!("error:{err:#}"));
+                    }
+                }
             }
-        }
-        std::process::exit(0);
-    });
+        });
+    }
 }
 
 #[inline]

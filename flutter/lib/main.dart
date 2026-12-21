@@ -108,13 +108,43 @@ Future<void> main(List<String> args) async {
     runInstallPage();
   } else {
     desktopType = DesktopType.main;
+    _installStartupErrorLogging();
     await windowManager.ensureInitialized();
-    windowManager.setPreventClose(true);
+    await windowManager.setPreventClose(true);
     if (isMacOS) {
       disableWindowMovable(kWindowId);
     }
-    runMainApp(true);
+    await runMainApp(true);
   }
+}
+
+void _logStartup(String message) {
+  debugPrint('[inJaDesk-startup] $message');
+  if (!Platform.isWindows) return;
+  try {
+    final localAppData = Platform.environment['LOCALAPPDATA'];
+    if (localAppData == null || localAppData.isEmpty) return;
+    final dir = Directory('$localAppData\\inJaDesk');
+    if (!dir.existsSync()) dir.createSync(recursive: true);
+    final file = File('${dir.path}\\ui_startup.log');
+    file.writeAsStringSync(
+      '${DateTime.now().toIso8601String()} $message\n',
+      mode: FileMode.append,
+      flush: true,
+    );
+  } catch (_) {}
+}
+
+void _installStartupErrorLogging() {
+  final prevFlutterErr = FlutterError.onError;
+  FlutterError.onError = (details) {
+    _logStartup('FlutterError: ${details.exceptionAsString()}\n${details.stack}');
+    prevFlutterErr?.call(details);
+  };
+  WidgetsBinding.instance.platformDispatcher.onError = (error, stack) {
+    _logStartup('PlatformError: $error\n$stack');
+    return false;
+  };
 }
 
 Future<void> initEnv(String appType) async {
@@ -130,23 +160,57 @@ Future<void> initEnv(String appType) async {
   updateSystemWindowTheme();
 }
 
-void runMainApp(bool startService) async {
-  // register uni links
-  await initEnv(kAppTypeMain);
-  checkUpdate();
-  // trigger connection status updater
-  await bind.mainCheckConnectStatus();
-  if (startService) {
-    gFFI.serverModel.startService();
+Future<void> runMainApp(bool startService) async {
+  _logStartup('runMainApp start (args=$kBootArgs)');
+  try {
+    await initEnv(kAppTypeMain);
+  } catch (e, st) {
+    _logStartup('initEnv error: $e\n$st');
   }
-  await Future.wait([gFFI.abModel.loadCache(), gFFI.groupModel.loadCache()]);
-  gFFI.userModel.refreshCurrentUser();
+  try {
+    checkUpdate();
+  } catch (e) {
+    _logStartup('checkUpdate error: $e');
+  }
+  // trigger connection status updater (never let IPC hang block window reveal)
+  try {
+    await bind
+        .mainCheckConnectStatus()
+        .timeout(const Duration(seconds: 3), onTimeout: () {});
+  } catch (e) {
+    _logStartup('mainCheckConnectStatus error: $e');
+  }
+  if (startService) {
+    unawaited(
+      gFFI.serverModel.startService().catchError((e) {
+        _logStartup('startService error: $e');
+      }),
+    );
+  }
+  try {
+    await Future.wait([
+      gFFI.abModel.loadCache(),
+      gFFI.groupModel.loadCache(),
+    ]).timeout(const Duration(seconds: 3), onTimeout: () => const []);
+  } catch (e) {
+    _logStartup('loadCache error: $e');
+  }
+  try {
+    gFFI.userModel.refreshCurrentUser();
+  } catch (e) {
+    _logStartup('refreshCurrentUser error: $e');
+  }
+
   runApp(App());
 
   bool? alwaysOnTop;
   if (isDesktop) {
-    alwaysOnTop =
-        bind.mainGetBuildinOption(key: "main-window-always-on-top") == 'Y';
+    try {
+      alwaysOnTop =
+          bind.mainGetBuildinOption(key: "main-window-always-on-top") == 'Y';
+    } catch (_) {
+      alwaysOnTop = false;
+    }
   }
 
   // Set window option (Spec §7.1: balanced 920x620 non-maximizable Home window).
@@ -155,24 +219,83 @@ void runMainApp(bool startService) async {
       size: const Size(920, 620),
       center: true,
       alwaysOnTop: alwaysOnTop);
-  windowManager.waitUntilReadyToShow(windowOptions, () async {
-    await windowManager.setSize(const Size(920, 620));
-    await windowManager.setMaximizable(false);
-    // Check the startup argument, if we successfully handle the argument, we keep the main window hidden.
-    final handledByUniLinks = await initUniLinks();
-    debugPrint("handled by uni links: $handledByUniLinks");
-    if (handledByUniLinks || handleUriLink(cmdArgs: kBootArgs)) {
-      windowManager.hide();
-    } else {
-      windowManager.show();
-      windowManager.focus();
-      // Move registration of active main window here to prevent from async visible check.
-      rustDeskWinManager.registerActiveWindow(kWindowMainId);
+
+  bool windowPresented = false;
+  final callbackDone = Completer<void>();
+  try {
+    await windowManager.waitUntilReadyToShow(windowOptions, () async {
+      try {
+        await windowManager.setSize(const Size(920, 620));
+        await windowManager.setResizable(false);
+        await windowManager.setMaximizable(false);
+        try {
+          await windowManager.setTitle(getWindowName());
+        } catch (_) {}
+
+        // Check the startup argument; only stay hidden if an explicit remote URI link launched a session.
+        bool handledByUniLinks = false;
+        try {
+          handledByUniLinks = await initUniLinks().timeout(
+            const Duration(seconds: 2),
+            onTimeout: () => false,
+          );
+        } catch (e) {
+          _logStartup('initUniLinks error: $e');
+        }
+        bool handledByBootArgs = false;
+        try {
+          handledByBootArgs = handleUriLink(cmdArgs: kBootArgs);
+        } catch (e) {
+          _logStartup('handleUriLink error: $e');
+        }
+
+        debugPrint("handled by uni links: $handledByUniLinks");
+        if (handledByUniLinks || handledByBootArgs) {
+          await windowManager.hide();
+        } else {
+          await windowManager.show();
+          await windowManager.focus();
+          await windowManager.setOpacity(1);
+          await windowManager.setAlignment(Alignment.center);
+          // Move registration of active main window here to prevent from async visible check.
+          try {
+            rustDeskWinManager.registerActiveWindow(kWindowMainId);
+          } catch (_) {}
+        }
+        windowPresented = true;
+        _logStartup(
+            'main window presented (hidden=${handledByUniLinks || handledByBootArgs})');
+      } catch (e, st) {
+        _logStartup('waitUntilReadyToShow callback error: $e\n$st');
+      } finally {
+        if (!callbackDone.isCompleted) {
+          callbackDone.complete();
+        }
+      }
+    });
+    await callbackDone.future.timeout(
+      const Duration(seconds: 5),
+      onTimeout: () {},
+    );
+  } catch (e, st) {
+    _logStartup('waitUntilReadyToShow error: $e\n$st');
+  }
+
+  // Ironclad failsafe: never leave a hidden zombie main window on Windows if waitUntilReadyToShow failed.
+  if (!windowPresented) {
+    try {
+      await windowManager.setSize(const Size(920, 620));
+      await windowManager.setResizable(false);
+      await windowManager.setMaximizable(false);
+      await windowManager.show();
+      await windowManager.focus();
+      await windowManager.setOpacity(1);
+      await windowManager.setAlignment(Alignment.center);
+      _logStartup('fallback window show succeeded');
+    } catch (e) {
+      _logStartup('fallback window show error: $e');
     }
-    windowManager.setOpacity(1);
-    windowManager.setTitle(getWindowName());
-    setResizable(false);
-  });
+  }
 }
 
 void runMobileApp() async {
@@ -391,8 +514,9 @@ void runInstallPage() async {
   await initEnv(kAppTypeMain);
   _runApp('', const InstallPage(), ThemeMode.light);
   WindowOptions windowOptions =
-      getHiddenTitleBarWindowOptions(size: const Size(660, 620), center: true);
+      getHiddenTitleBarWindowOptions(size: const Size(680, 670), center: true);
   windowManager.waitUntilReadyToShow(windowOptions, () async {
+    await windowManager.setSize(const Size(680, 670));
     await windowManager.setResizable(false);
     await windowManager.setMaximizable(false);
     await windowManager.show();

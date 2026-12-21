@@ -72,6 +72,8 @@ jobs:
           INJADESK_RS_PUB_KEY: ${{ secrets.INJADESK_RS_PUB_KEY }}
         run: |
           test -s flutter/windows/runner/resources/app_icon.ico
+          test -s flutter/assets/injadesk/app_icon.png
+          test -s flutter/assets/injadesk/app_icon_circle.png
           test -s res/tray-icon-light.ico
           test -s res/tray-icon-dark.ico
           test -s res/shortcut-remote.ico

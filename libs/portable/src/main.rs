@@ -229,7 +229,7 @@ fn is_windows_7() -> bool {
     false
 }
 
-fn execute(path: PathBuf, args: Vec<String>, _ui: bool) {
+fn execute(path: PathBuf, args: Vec<String>, _ui: bool, wait_for_exit: bool) {
     println!("executing {}", path.display());
     // setup env
     let exe = std::env::current_exe().unwrap_or_default();
@@ -256,17 +256,22 @@ fn execute(path: PathBuf, args: Vec<String>, _ui: bool) {
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit());
     }
-    let _child = cmd.spawn();
+    let child = cmd.spawn();
 
-    #[cfg(windows)]
-    if _ui {
-        match _child {
-            Ok(child) => unsafe {
-                winapi::um::winuser::AllowSetForegroundWindow(child.id() as u32);
-            },
-            Err(e) => {
-                eprintln!("{:?}", e);
+    match child {
+        Ok(mut child) => {
+            #[cfg(windows)]
+            if _ui {
+                unsafe {
+                    winapi::um::winuser::AllowSetForegroundWindow(child.id() as u32);
+                }
             }
+            if wait_for_exit {
+                let _ = child.wait();
+            }
+        }
+        Err(e) => {
+            eprintln!("{:?}", e);
         }
     }
 }
@@ -283,7 +288,10 @@ fn main() -> Result<(), String> {
         }
         i += 1;
     }
-    let click_setup = args.is_empty() && arg_exe.to_lowercase().ends_with("install.exe");
+    let exe_lower = arg_exe.to_lowercase();
+    let click_setup = args.is_empty() && exe_lower.ends_with("install.exe");
+    let is_setup_wrapper = args.is_empty()
+        && (click_setup || exe_lower.contains("setup") || exe_lower.contains("install"));
     #[cfg(windows)]
     let quick_support = args.is_empty() && win::is_quick_support_exe(&arg_exe);
     #[cfg(not(windows))]
@@ -310,7 +318,7 @@ fn main() -> Result<(), String> {
         } else if quick_support {
             args = vec!["--quick_support".to_owned()];
         }
-        execute(exe, args, ui);
+        execute(exe, args, ui, is_setup_wrapper);
     }
     Ok(())
 }

@@ -57,47 +57,66 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
   Timer? _syncTimer;
   Timer? _heartbeatTimer;
 
+  String _safeLocalOpt(String key) {
+    try {
+      return bind.mainGetLocalOption(key: key);
+    } catch (_) {
+      return '';
+    }
+  }
+
+  String _safeOpt(String key) {
+    try {
+      return bind.mainGetOptionSync(key: key);
+    } catch (_) {
+      return '';
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     windowManager.addListener(this);
 
-    final savedLang = bind.mainGetLocalOption(key: kCommConfKeyLang);
+    final savedLang = _safeLocalOpt(kCommConfKeyLang);
     final initialLang = savedLang == 'en' ? InjaLang.en : InjaLang.fa;
-    final savedTheme = bind.mainGetLocalOption(key: 'theme');
+    final savedTheme = _safeLocalOpt('theme');
     final initialTheme =
         savedTheme == 'dark' ? ThemeMode.dark : ThemeMode.light;
 
     final docsBase = Platform.isWindows
-        ? '${Platform.environment['USERPROFILE'] ?? r'C:\Users\Public'}\Documents\inJaDesk'
+        ? '${Platform.environment['USERPROFILE'] ?? r'C:\Users\Public'}\\Documents\\inJaDesk'
         : '${Platform.environment['HOME'] ?? ''}/Documents/inJaDesk';
+
+    final initialServerId = (() {
+      try {
+        return gFFI.serverModel.serverId.text;
+      } catch (_) {
+        return '';
+      }
+    })();
+    final savedEphemeralPass = _safeOpt('injadesk-ephemeral-password');
 
     _controller = InjaAppController(
       initialLang: initialLang,
       initialThemeMode: initialTheme,
-      myNumericId: gFFI.serverModel.serverId.text,
-      myTempPassword: bind.mainGetOptionSync(key: 'injadesk-ephemeral-password').isNotEmpty
-          ? bind.mainGetOptionSync(key: 'injadesk-ephemeral-password')
+      myNumericId: initialServerId,
+      myTempPassword: savedEphemeralPass.isNotEmpty
+          ? savedEphemeralPass
           : InjaAppController.generateReadablePassword(),
       settings: InjaSettingsState(
-        startWithWindows: bind.mainGetOptionSync(key: 'stop-service') != 'Y',
+        startWithWindows: _safeOpt('stop-service') != 'Y',
         closeToTray: true,
         recordDirectory: '$docsBase${Platform.pathSeparator}inJa Record',
         screenshotDirectory: '$docsBase${Platform.pathSeparator}inJa Screen',
-        autoRecordSessions:
-            bind.mainGetOptionSync(key: 'injadesk-auto-record') == 'Y',
+        autoRecordSessions: _safeOpt('injadesk-auto-record') == 'Y',
         lockWindowsOnDisconnect:
-            bind.mainGetOptionSync(key: 'injadesk-lock-on-disconnect') == 'Y',
-        alwaysAllowSpeaker:
-            bind.mainGetOptionSync(key: 'injadesk-always-allow-audio') == 'Y',
-        alwaysAllowMic:
-            bind.mainGetOptionSync(key: 'injadesk-always-allow-mic') == 'Y',
-        alwaysAllowWebcam:
-            bind.mainGetOptionSync(key: 'injadesk-always-allow-webcam') == 'Y',
-        crashTelemetryEnabled:
-            bind.mainGetOptionSync(key: 'injadesk-crash-telemetry') != 'N',
-        iranVpnBypassEnabled:
-            bind.mainGetOptionSync(key: 'injadesk-iran-vpn-bypass') != 'N',
+            _safeOpt('injadesk-lock-on-disconnect') == 'Y',
+        alwaysAllowSpeaker: _safeOpt('injadesk-always-allow-audio') == 'Y',
+        alwaysAllowMic: _safeOpt('injadesk-always-allow-mic') == 'Y',
+        alwaysAllowWebcam: _safeOpt('injadesk-always-allow-webcam') == 'Y',
+        crashTelemetryEnabled: _safeOpt('injadesk-crash-telemetry') != 'N',
+        iranVpnBypassEnabled: _safeOpt('injadesk-iran-vpn-bypass') != 'N',
       ),
       queryPeerOnlineOverride: _queryPeerOnlineViaHbbs,
       onCreateDesktopShortcut: _createWindowsDirectShortcut,
@@ -297,6 +316,8 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
         [
           '-NoProfile',
           '-NonInteractive',
+          '-WindowStyle',
+          'Hidden',
           '-Command',
           "(Get-PnpDevice -Class Camera,Image -Status OK -ErrorAction SilentlyContinue | Measure-Object).Count",
         ],
@@ -349,8 +370,7 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
 
   Future<void> _handleCloseToTray() async {
     await windowManager.hide();
-    final alreadyShown =
-        bind.mainGetOptionSync(key: 'injadesk-tray-toast-shown') == 'Y';
+    final alreadyShown = _safeOpt('injadesk-tray-toast-shown') == 'Y';
     if (!alreadyShown && _controller.consumeOneTimeTrayToast() && Platform.isWindows) {
       final msg = _controller.strings.t('tray_running_toast');
       unawaited(
@@ -378,23 +398,47 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
     try {
       await bind.mainStopService();
     } catch (_) {}
-    await gFFI.close();
-    await windowManager.setPreventClose(false);
+    if (Platform.isWindows) {
+      try {
+        await Process.run(
+          'taskkill',
+          ['/F', '/IM', 'inJaDesk.exe', '/FI', 'PID ne $pid'],
+          runInShell: false,
+        ).timeout(const Duration(seconds: 3));
+      } catch (_) {}
+    }
+    try {
+      await gFFI.close();
+    } catch (_) {}
+    try {
+      await windowManager.setPreventClose(false);
+    } catch (_) {}
     exit(0);
   }
 
   Future<void> _handleCleanRestart() async {
     try {
+      await windowManager.setTitle('inJaDesk - Restarting');
+      await windowManager.hide();
+    } catch (_) {}
+    try {
       final exe = Platform.resolvedExecutable;
+      final dir = File(exe).parent.path;
       await bind.mainStopService();
       await Process.start(
-        'cmd',
-        ['/c', 'timeout', '/t', '1', '/nobreak', '&', 'start', '""', exe],
+        exe,
+        const [],
+        workingDirectory: dir,
+        environment: {'SET_FOREGROUND_WINDOW': '1'},
         mode: ProcessStartMode.detached,
       );
     } catch (_) {}
-    await gFFI.close();
-    await windowManager.setPreventClose(false);
+    try {
+      await gFFI.close();
+    } catch (_) {}
+    try {
+      await windowManager.setPreventClose(false);
+    } catch (_) {}
     exit(0);
   }
 
