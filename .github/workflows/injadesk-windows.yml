@@ -4,15 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       display_version:
-        description: "User-facing Display Version (e.g. 1, 1.1, 2)"
+        description: "Unified cross-platform version (ADR-022, e.g. 1.0, 1.1, 2.0)"
         required: true
-        default: "1"
+        default: "1.0"
       pe_version:
         description: "4-part Windows PE FileVersion (e.g. 1.0.0.0)"
         required: true
         default: "1.0.0.0"
       build_portable:
-        description: "Also build no-install Portable edition (InjaDesk-Portable.exe)"
+        description: "Also build no-install Portable edition (inJaDesk Portable - ver X.Y.exe)"
         type: boolean
         default: true
       publish_release:
@@ -37,7 +37,7 @@ env:
   LLVM_VERSION: "15.0.6"
   FLUTTER_VERSION: "3.24.5"
   VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
-  INJADESK_DISPLAY_VERSION: ${{ inputs.display_version || '1' }}
+  INJADESK_DISPLAY_VERSION: ${{ inputs.display_version || '1.0' }}
   INJADESK_PE_VERSION: ${{ inputs.pe_version || '1.0.0.0' }}
 
 jobs:
@@ -116,11 +116,11 @@ jobs:
           - edition: setup
             portable_flag: "0"
             extra_features: ""
-            artifact_name: "InjaDesk-Setup-v${{ inputs.display_version || '1' }}-x64.exe"
+            artifact_name: "inJaDesk Installer - ver ${{ inputs.display_version || '1.0' }}.exe"
           - edition: portable
             portable_flag: "1"
             extra_features: "injadesk_portable"
-            artifact_name: "InjaDesk-Portable-v${{ inputs.display_version || '1' }}-x64.exe"
+            artifact_name: "inJaDesk Portable - ver ${{ inputs.display_version || '1.0' }}.exe"
     steps:
       - name: Skip portable if disabled
         if: matrix.edition == 'portable' && inputs.build_portable == false

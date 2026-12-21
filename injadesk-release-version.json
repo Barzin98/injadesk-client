@@ -1,0 +1,15 @@
+{
+  "current_version": "1.0",
+  "pe_version": "1.0.0.0",
+  "android_version_code": 1,
+  "status": "pre_release_locked_v1",
+  "naming_convention": {
+    "windows_installer": "inJaDesk Installer - ver {version}.exe",
+    "windows_portable": "inJaDesk Portable - ver {version}.exe",
+    "android": "inJaDesk Android - ver {version}.apk",
+    "macos": "inJaDesk macOS - ver {version}.dmg",
+    "linux": "inJaDesk Linux - ver {version}.AppImage",
+    "ios": "inJaDesk iOS - ver {version}.ipa"
+  },
+  "policy": "ADR-022: Single global high-water-mark version across all platforms. Stay on 1.0 until v1.0 is finalized and published; thereafter every release bumps current_version and any untouched platform jumps directly to current_version on its next update."
+}
