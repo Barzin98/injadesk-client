@@ -144,13 +144,27 @@ jobs:
         with:
           version: ${{ env.LLVM_VERSION }}
 
-      - name: Install Flutter
+      - name: Install Flutter 3.24.5 (native 7z — immune to missing Git Bash unzip)
         if: env.SKIP_EDITION != '1'
-        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225
-        with:
-          channel: "stable"
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          architecture: x64
+        shell: pwsh
+        run: |
+          $ver = "${{ env.FLUTTER_VERSION }}"
+          $targetRoot = "C:\hostedtoolcache\windows\flutter\stable-$ver-x64"
+          $tmpDir = "$env:RUNNER_TEMP\flutter-extract"
+          $zipPath = "$env:RUNNER_TEMP\flutter_windows_$ver-stable.zip"
+          New-Item -ItemType Directory -Force -Path "C:\hostedtoolcache\windows\flutter" | Out-Null
+          New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+          Invoke-WebRequest -Uri "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_$ver-stable.zip" -OutFile $zipPath
+          7z x $zipPath "-o$tmpDir" -y | Out-Null
+          if (Test-Path $targetRoot) { Remove-Item -Recurse -Force $targetRoot }
+          Move-Item -Path "$tmpDir\flutter" -Destination $targetRoot
+          Remove-Item -Force $zipPath
+          git config --global --add safe.directory '*'
+          "$targetRoot\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "$targetRoot\bin\cache\dart-sdk\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "FLUTTER_ROOT=$targetRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "PUB_CACHE=$targetRoot\.pub-cache" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & "$targetRoot\bin\flutter.bat" --version
 
       - name: Replace engine with custom Windows x64 Flutter engine
         if: env.SKIP_EDITION != '1'
@@ -165,8 +179,9 @@ jobs:
         if: env.SKIP_EDITION != '1'
         shell: bash
         run: |
-          cp .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff $(dirname $(dirname $(which flutter)))
-          cd $(dirname $(dirname $(which flutter)))
+          git config --global --add safe.directory '*'
+          cp .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff "C:/hostedtoolcache/windows/flutter/stable-${{ env.FLUTTER_VERSION }}-x64/"
+          cd "C:/hostedtoolcache/windows/flutter/stable-${{ env.FLUTTER_VERSION }}-x64"
           git apply flutter_3.24.4_dropdown_menu_enableFilter.diff
 
       - name: Get Flutter packages
@@ -202,7 +217,19 @@ jobs:
           VCPKG_BINARY_SOURCES: ${{ steps.vcpkg-cache.outputs.binary-sources || 'clear' }}
           VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
         run: |
-          $VCPKG_ROOT/vcpkg install --triplet x64-windows-static --x-install-root="$VCPKG_ROOT/installed"
+          if ! $VCPKG_ROOT/vcpkg install --triplet x64-windows-static --x-install-root="$VCPKG_ROOT/installed"; then
+            find "${VCPKG_ROOT}/" -name "*.log" | tail -n 10 | while read -r _1; do
+              echo "=== $_1 ==="
+              tail -n 60 "$_1"
+            done
+            exit 1
+          fi
+
+      - name: Save vcpkg binary cache
+        if: env.SKIP_EDITION != '1' && matrix.edition == 'setup'
+        uses: ./.github/actions/vcpkg-cache-save
+        with:
+          name: x86_64-pc-windows-msvc
 
       - name: Build inJaDesk Windows x64 (${{ matrix.edition }})
         if: env.SKIP_EDITION != '1'
@@ -232,7 +259,7 @@ jobs:
         shell: bash
         run: |
           FEATURES=$(python3 ./build.py --portable --flutter --skip-portable-pack --hwcodec --vram --print-features)
-          cargo test --release --lib --features "$FEATURES" injadesk::
+          cargo test --locked --release --lib --features "$FEATURES" injadesk::
 
       - name: Copy compiled Runner.res for self-extractor metadata
         if: env.SKIP_EDITION != '1'
