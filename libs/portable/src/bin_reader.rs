@@ -19,11 +19,11 @@ const LENGTH: usize = 4;
 const IDENTIFIER: &[u8] = b"rustdesk";
 const IDENTIFIER_LENGTH: usize = 8;
 const MD5_LENGTH: usize = 32;
-const BUF_SIZE: usize = 4096;
+const BUF_SIZE: usize = 65536;
 
 pub(crate) struct BinaryData {
     pub md5_code: &'static [u8],
-    // compressed gzip data
+    // compressed brotli data
     pub raw: &'static [u8],
     pub path: String,
 }
@@ -204,12 +204,17 @@ impl BinaryData {
     fn decompress(&self) -> Vec<u8> {
         let cursor = Cursor::new(self.raw);
         let mut decoder = brotli::Decompressor::new(cursor, BUF_SIZE);
-        let mut buf = Vec::new();
+        let mut buf = Vec::with_capacity(self.raw.len().saturating_mul(3).max(4096));
         decoder.read_to_end(&mut buf).ok();
         buf
     }
 
+    #[allow(dead_code)]
     pub fn write_to_file(&self, prefix: &Path) {
+        self.write_to_file_fast(prefix, false);
+    }
+
+    pub fn write_to_file_fast(&self, prefix: &Path, skip_md5_if_exists: bool) {
         let p = prefix.join(&self.path);
         if let Some(parent) = p.parent() {
             if !parent.exists() {
@@ -217,8 +222,13 @@ impl BinaryData {
             }
         }
         if p.exists() {
+            if skip_md5_if_exists
+                && fs::metadata(&p).map(|m| m.len() > 0).unwrap_or(false)
+            {
+                return;
+            }
             // check md5
-            let f = fs::read(p.clone()).unwrap_or_default();
+            let f = fs::read(&p).unwrap_or_default();
             let digest = format!("{:x}", md5::compute(&f));
             let md5_record = String::from_utf8_lossy(self.md5_code);
             if digest == md5_record {

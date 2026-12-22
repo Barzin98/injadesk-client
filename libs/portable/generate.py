@@ -110,7 +110,7 @@ if __name__ == '__main__':
     parser.add_option("-t", "--target", dest="target",
                       help="the target used by cargo")
     parser.add_option("-l", "--level", dest="level", type="int",
-                      help="compression level, default is 11, highest", default=11)
+                      help="compression level, default is 5 (balanced fast extraction)", default=5)
     parser.add_option("--package", dest="package",
                       help="write the per-customer blob to this path instead of "
                            "data.bin, and skip the cargo build. Injected into the "

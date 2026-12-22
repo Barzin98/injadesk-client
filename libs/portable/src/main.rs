@@ -160,6 +160,7 @@ fn setup(
     clear: bool,
     _args: &Vec<String>,
     _ui: &mut bool,
+    _is_setup_wrapper: bool,
 ) -> Option<PathBuf> {
     let dir = if let Some(dir) = dir {
         dir
@@ -174,7 +175,8 @@ fn setup(
     };
 
     let mut ts = 0;
-    if clear || !is_timestamp_matches(&dir, &mut ts) {
+    let timestamp_matched = !clear && is_timestamp_matches(&dir, &mut ts);
+    if !timestamp_matched {
         #[cfg(windows)]
         if _args.is_empty() {
             *_ui = true;
@@ -184,15 +186,80 @@ fn setup(
     }
     let mut metadata_paths = reader.package_paths.clone();
     metadata_paths.extend(remove_dropped_package_files(&dir, &reader.package_paths));
+
+    // Pre-create all parent directories once to avoid redundant syscalls across worker threads.
+    let mut created_dirs = std::collections::HashSet::new();
     for file in reader.files.iter() {
-        file.write_to_file(&dir);
+        let p = dir.join(&file.path);
+        if let Some(parent) = p.parent() {
+            if created_dirs.insert(parent.to_path_buf()) {
+                let _ = std::fs::create_dir_all(parent);
+            }
+        }
     }
-    write_meta(&dir, ts, &metadata_paths);
+
+    // Sort largest compressed blobs first so multi-core workers balance heavy DLLs immediately.
+    let mut work: Vec<&bin_reader::BinaryData> = reader.files.iter().collect();
+    work.sort_unstable_by(|a, b| b.raw.len().cmp(&a.raw.len()));
+
+    let worker_count = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(1, 8)
+        .min(work.len().max(1));
+
+    let next_idx = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..worker_count {
+            let work_ref = &work;
+            let idx_ref = &next_idx;
+            let dir_ref = &dir;
+            scope.spawn(move || loop {
+                let idx = idx_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if idx >= work_ref.len() {
+                    break;
+                }
+                work_ref[idx].write_to_file_fast(dir_ref, timestamp_matched);
+            });
+        }
+    });
+
+    if !timestamp_matched || !metadata_paths.is_empty() {
+        write_meta(&dir, ts, &metadata_paths);
+    }
+    // Installer mode only launches the setup wizard and never starts Privacy Mode sessions,
+    // so skipping RuntimeBroker copy avoids unnecessary Defender scan latency during startup.
     #[cfg(windows)]
-    win::copy_runtime_broker(&dir);
+    if !_is_setup_wrapper {
+        win::copy_runtime_broker(&dir);
+    }
     #[cfg(linux)]
     reader.configure_permission(&dir);
     Some(dir.join(&reader.exe))
+}
+
+#[cfg(windows)]
+fn wait_for_child_window_visible(is_setup_wrapper: bool, max_wait: std::time::Duration) {
+    use winapi::um::winuser::{FindWindowW, IsWindowVisible, SetForegroundWindow};
+
+    let target_title: Vec<u16> = if is_setup_wrapper {
+        "inJaDesk - Install\0".encode_utf16().collect()
+    } else {
+        "inJaDesk\0".encode_utf16().collect()
+    };
+    let started = std::time::Instant::now();
+    while started.elapsed() < max_wait {
+        unsafe {
+            let hwnd = FindWindowW(std::ptr::null(), target_title.as_ptr());
+            if !hwnd.is_null() && IsWindowVisible(hwnd) != 0 {
+                ui::close();
+                SetForegroundWindow(hwnd);
+                return;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    ui::close();
 }
 
 fn use_null_stdio() -> bool {
@@ -265,12 +332,20 @@ fn execute(path: PathBuf, args: Vec<String>, _ui: bool, wait_for_exit: bool) {
                 unsafe {
                     winapi::um::winuser::AllowSetForegroundWindow(child.id() as u32);
                 }
+                // Wait seamlessly until the child Installer/Main window paints on screen
+                // (capped at 3.5s), then dismiss the branded splash immediately so it NEVER
+                // overlaps or stays stuck over the Installer/Main window.
+                wait_for_child_window_visible(wait_for_exit, std::time::Duration::from_millis(3500));
             }
             if wait_for_exit {
                 let _ = child.wait();
             }
         }
         Err(e) => {
+            #[cfg(windows)]
+            if _ui {
+                ui::close();
+            }
             eprintln!("{:?}", e);
         }
     }
@@ -312,6 +387,7 @@ fn main() -> Result<(), String> {
         click_setup || args.contains(&"--silent-install".to_owned()),
         &args,
         &mut ui,
+        is_setup_wrapper,
     ) {
         if click_setup {
             args = vec!["--install".to_owned()];
