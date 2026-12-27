@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       display_version:
-        description: "Unified cross-platform version (ADR-022, e.g. 1.0, 1.1, 2.0)"
+        description: "Unified cross-platform version (ADR-022, e.g. 1.0, 2.0)"
         required: true
-        default: "1.0"
+        default: "2.0"
       version_code:
         description: "Android numeric versionCode (monotonic integer)"
         required: true
-        default: "1"
+        default: "2"
   push:
     branches:
       - injadesk-main
@@ -31,7 +31,7 @@ env:
   NDK_VERSION: "r28c"
   VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
   VCPKG_CMAKE_VERSION: "4.3.0"
-  INJADESK_DISPLAY_VERSION: ${{ inputs.display_version || '1.0' }}
+  INJADESK_DISPLAY_VERSION: ${{ inputs.display_version || '2.0' }}
 
 jobs:
   android-preflight:
@@ -222,9 +222,10 @@ jobs:
             --target-platform android-arm64 \
             --split-per-abi \
             --build-name="${{ env.INJADESK_DISPLAY_VERSION }}" \
-            --build-number="${{ inputs.version_code || '1' }}" \
+            --build-number="${{ inputs.version_code || '2' }}" \
             --dart-define=INJADESK_PORTABLE=false \
-            --dart-define=INJADESK_DISPLAY_VERSION="${{ env.INJADESK_DISPLAY_VERSION }}"
+            --dart-define=INJADESK_DISPLAY_VERSION="${{ env.INJADESK_DISPLAY_VERSION }}" \
+            --dart-define=INJADESK_PE_VERSION="${{ env.INJADESK_DISPLAY_VERSION }}.0.0"
           popd
           mkdir -p ./dist
           APK_NAME="inJaDesk Android - ver ${{ env.INJADESK_DISPLAY_VERSION }}.apk"

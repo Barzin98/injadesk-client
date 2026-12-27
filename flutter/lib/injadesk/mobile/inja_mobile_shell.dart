@@ -6,6 +6,8 @@ import 'package:flutter_hbb/injadesk/state/inja_app_controller.dart';
 import 'package:flutter_hbb/injadesk/theme/inja_theme.dart';
 import 'package:flutter_hbb/injadesk/utils/damm.dart';
 import 'package:flutter_hbb/injadesk/version.dart';
+import 'package:flutter_hbb/injadesk/widgets/inja_password_lock_dialog.dart';
+import 'package:flutter_hbb/injadesk/widgets/inja_quick_share_dialog.dart';
 
 /// Unified Cross-Platform Touch Shell for Android & iOS (Sub-Phase 4.6).
 /// Shares 100% of [InjaAppController], [InjaTheme], [InjaStrings], Damm checksums,
@@ -251,17 +253,68 @@ class _InjaMobileShellState extends State<InjaMobileShell> {
                     label: Text(s.t('login_to_view_alias')),
                   ),
                 const SizedBox(height: 8),
-                Align(
-                  alignment: isFa ? Alignment.centerRight : Alignment.centerLeft,
-                  child: Directionality(
-                    textDirection: TextDirection.ltr,
-                    child: Text(
-                      c.myTempPassword,
+                Row(
+                  children: [
+                    Expanded(
+                      child: Align(
+                        alignment: isFa ? Alignment.centerRight : Alignment.centerLeft,
+                        child: Directionality(
+                          textDirection: TextDirection.ltr,
+                          child: Text(
+                            c.myTempPassword,
+                            style: TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 19,
+                              fontWeight: FontWeight.w800,
+                              color: p.fg,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: s.t('pw_lock_tooltip'),
+                      onPressed: () => showDialog<void>(
+                        context: context,
+                        builder: (_) => InjaPasswordLockDialog(controller: c),
+                      ),
+                      icon: Icon(
+                        c.isPasswordLocked ? Icons.lock_rounded : Icons.lock_open_rounded,
+                        color: c.isPasswordLocked ? p.amber : p.indigo,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: c.isPasswordLocked
+                          ? s.t('pw_lock_disabled_refresh')
+                          : (isFa ? 'تولید رمز جدید' : 'Regenerate password'),
+                      onPressed: c.isPasswordLocked ? null : () => c.refreshTempPassword(),
+                      icon: Icon(
+                        Icons.autorenew_rounded,
+                        color: c.isPasswordLocked ? p.fgMuted.withOpacity(0.4) : p.fgSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: c.isGeneratingId
+                        ? null
+                        : () => showDialog<void>(
+                              context: context,
+                              builder: (_) => InjaQuickShareDialog(
+                                controller: c,
+                                onRequestLogin: widget.onOpenLoginModal,
+                              ),
+                            ),
+                    icon: Icon(Icons.qr_code_2_rounded, color: p.violet),
+                    label: Text(
+                      s.t('quick_share_btn'),
                       style: TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 19,
+                        fontFamily: InjaTheme.fontFamilyFa,
                         fontWeight: FontWeight.w800,
-                        color: p.fg,
+                        color: p.violet,
                       ),
                     ),
                   ),

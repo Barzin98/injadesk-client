@@ -204,4 +204,102 @@ void main() {
     expect(find.byKey(const ValueKey('installer_start_btn')), findsOneWidget);
     expect(find.textContaining('UAC'), findsOneWidget);
   });
+
+  testWidgets('Smart Installer detects older installed version and switches CTA to Update in FA & EN',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(680, 670);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: InjaTheme.build(Brightness.light),
+        home: Scaffold(
+          body: InjaInstallerView(
+            initialInstalledVersion: '1.0',
+            onPerformInstall: (_, __) async {},
+            onClose: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('آپدیت به ورژن جدید'), findsOneWidget);
+    expect(find.byKey(const ValueKey('installer_upgrade_badge')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('installer_lang_en')));
+    await tester.pumpAndSettle();
+    expect(find.text('Update to New Version'), findsOneWidget);
+  });
+
+  testWidgets('Smart Installer blocks downgrade when newer version is installed and shows exact Persian message',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(680, 670);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    var closed = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: InjaTheme.build(Brightness.light),
+        home: Scaffold(
+          body: InjaInstallerView(
+            initialInstalledVersion: '3.0',
+            onPerformInstall: (_, __) async {},
+            onClose: () => closed = true,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byKey(const ValueKey('phase_downgrade_blocked')), findsOneWidget);
+    expect(find.byKey(const ValueKey('installer_start_btn')), findsNothing);
+    expect(
+      find.text(
+        'کاربر گرامی، هم‌اکنون روی سیستم شما ورژن بالاتری از برنامه نصب می‌باشد، پیشنهاد می‌گردد که از همین ورژن استفاده نمایید، ولی چنانچه تمایل به نصب ورژن قدیمی را دارید، ابتدا برنامه قبلی را حذف و سپس ورژن قدیمی را نصب نمایید',
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('installer_downgrade_close_btn')));
+    await tester.pump();
+    expect(closed, isTrue);
+  });
+
+  testWidgets('Pre-Install Update Checker mini-window detects newer release or falls through cleanly when unreachable',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(456, 286);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    Size? resizedTo;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: InjaTheme.build(Brightness.light),
+        home: Scaffold(
+          body: InjaInstallerView(
+            onCheckServerLatestVersion: () async => null, // offline / up-to-date
+            onResizeWindow: (sz) async => resizedTo = sz,
+            onPerformInstall: (_, __) async {},
+            onClose: () {},
+          ),
+        ),
+      ),
+    );
+
+    // Initially displays compact mini-window checker
+    expect(find.byKey(const ValueKey('installer_precheck_mini_window')), findsOneWidget);
+    expect(find.byKey(const ValueKey('phase_checking_update')), findsOneWidget);
+
+    // After check finishes, transitions cleanly to main installer window
+    tester.view.physicalSize = const Size(680, 670);
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pumpAndSettle();
+
+    expect(resizedTo, equals(InjaInstallerView.mainWindowSize));
+    expect(find.byKey(const ValueKey('installer_start_btn')), findsOneWidget);
+  });
 }
+

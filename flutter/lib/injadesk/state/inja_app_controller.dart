@@ -10,6 +10,9 @@ enum InjaBottomTab { recent, favorites, myDevices, lan }
 
 enum InjaMainViewMode { home, settings }
 
+/// All supported duration units for Timed Password Lock (from 01 minute up to 99 years).
+enum InjaLockTimeUnit { minute, hour, day, week, month, year }
+
 /// Dual-checkmark live verification status for Target Input Box (Spec §7.2).
 class InjaTargetVerification {
   final String rawInput;
@@ -96,6 +99,8 @@ class InjaSettingsState {
 
 /// Unified cross-platform state controller for InjaDesk (Windows + Android + macOS + Linux).
 class InjaAppController extends ChangeNotifier {
+  static const Duration updatePromptCooldown = Duration(days: 3);
+
   final InjaApiService api;
   final Future<bool> Function(String numericId)? queryPeerOnlineOverride;
   final Future<void> Function(InjaPeerItem peer)? onCreateDesktopShortcut;
@@ -116,8 +121,16 @@ class InjaAppController extends ChangeNotifier {
   // My Device Identity
   String _myNumericId;
   String? _myAliasPhraseFa;
+  bool _isVanityPaid;
   String _myTempPassword;
   bool _serviceReady;
+  String _deviceUuid = '';
+
+  // Timed Password Lock (01..99 minutes..years)
+  DateTime? _passwordLockUntil;
+  int _passwordLockAmount = 1;
+  InjaLockTimeUnit _passwordLockUnit = InjaLockTimeUnit.hour;
+  Timer? _passwordLockExpiryTimer;
 
   // Auth Profile
   bool _isLoggedIn;
@@ -144,6 +157,7 @@ class InjaAppController extends ChangeNotifier {
 
   // Updater & Settings
   InjaUpdateInfo? _updateInfo;
+  DateTime? _lastUpdatePromptAt;
   InjaSettingsState _settings;
   bool _trayToastShownOnce = false;
 
@@ -154,7 +168,12 @@ class InjaAppController extends ChangeNotifier {
     bool? isPortable,
     String myNumericId = '',
     String? myAliasPhraseFa,
+    bool isVanityPaid = false,
     String myTempPassword = '',
+    DateTime? passwordLockUntil,
+    int passwordLockAmount = 1,
+    InjaLockTimeUnit passwordLockUnit = InjaLockTimeUnit.hour,
+    DateTime? lastUpdatePromptAt,
     bool serviceReady = true,
     bool isLoggedIn = false,
     String? accessToken,
@@ -184,9 +203,14 @@ class InjaAppController extends ChangeNotifier {
             ? normalizeNumericId(myNumericId)
             : '',
         _myAliasPhraseFa = myAliasPhraseFa,
+        _isVanityPaid = isVanityPaid,
         _myTempPassword = myTempPassword.isNotEmpty
             ? myTempPassword
             : generateReadablePassword(),
+        _passwordLockUntil = passwordLockUntil,
+        _passwordLockAmount = passwordLockAmount.clamp(1, 99),
+        _passwordLockUnit = passwordLockUnit,
+        _lastUpdatePromptAt = lastUpdatePromptAt,
         _serviceReady = serviceReady,
         _isLoggedIn = isLoggedIn && !(isPortable ?? kInjaDeskIsPortable),
         _accessToken = accessToken,
@@ -203,6 +227,16 @@ class InjaAppController extends ChangeNotifier {
     _speakerEnabled = _settings.alwaysAllowSpeaker;
     _micEnabled = _settings.alwaysAllowMic;
     _webcamEnabled = _settings.alwaysAllowWebcam && _hasCameraHardware;
+
+    // Immediately enforce expiration if a saved password lock already elapsed while app was closed
+    if (_passwordLockUntil != null && !DateTime.now().isBefore(_passwordLockUntil!)) {
+      _passwordLockUntil = null;
+      _myTempPassword = generateReadablePassword();
+      onPersistOption?.call('injadesk-password-lock-until', '');
+      onPersistOption?.call('injadesk-ephemeral-password', _myTempPassword);
+    } else if (_passwordLockUntil != null) {
+      _ensurePasswordLockTimer();
+    }
   }
 
   // Getters
@@ -214,14 +248,26 @@ class InjaAppController extends ChangeNotifier {
   InjaBottomTab get activeTab => _activeTab;
   bool get isPortable => _isPortable;
   bool get serviceReady => _serviceReady;
+  String get deviceUuid => _deviceUuid;
 
   String get myNumericId => _myNumericId;
   bool get isGeneratingId => _myNumericId.isEmpty;
   String get myFormattedId =>
       _myNumericId.isNotEmpty ? formatGroupedNumericId(_myNumericId) : '';
-  String? get myVisibleAliasPhrase =>
-      (_isLoggedIn && !_isPortable) ? _myAliasPhraseFa : null;
+  bool get isVanityPaid => _isVanityPaid;
+  String? get myVisibleAliasPhrase {
+    if (!_isLoggedIn || _isPortable) return null;
+    final raw = _myAliasPhraseFa;
+    if (raw == null || raw.trim().isEmpty) return null;
+    return formatAliasPhraseForDisplay(raw, isVanityPaid: _isVanityPaid);
+  }
+
   String get myTempPassword => _myTempPassword;
+  bool get isPasswordLocked =>
+      _passwordLockUntil != null && _passwordLockUntil!.isAfter(DateTime.now());
+  DateTime? get passwordLockUntil => isPasswordLocked ? _passwordLockUntil : null;
+  int get passwordLockAmount => _passwordLockAmount;
+  InjaLockTimeUnit get passwordLockUnit => _passwordLockUnit;
 
   bool get isLoggedIn => _isLoggedIn && !_isPortable;
   String? get accessToken => _accessToken;
@@ -247,8 +293,129 @@ class InjaAppController extends ChangeNotifier {
 
   InjaUpdateInfo? get updateInfo => _updateInfo;
   bool get hasUpdateAvailable => _updateInfo?.hasNewerVersion == true;
+  DateTime? get lastUpdatePromptAt => _lastUpdatePromptAt;
   InjaSettingsState get settings => _settings;
   bool get trayToastShownOnce => _trayToastShownOnce;
+
+  /// True when an update is available AND at least 3 full days (72h) have passed
+  /// since the last automatic update dialog or System Tray popup.
+  bool shouldShowUpdatePromptNow({DateTime? now}) {
+    if (!hasUpdateAvailable) return false;
+    if (_lastUpdatePromptAt == null) return true;
+    final ref = now ?? DateTime.now();
+    return ref.difference(_lastUpdatePromptAt!) >= updatePromptCooldown;
+  }
+
+  /// Persists the timestamp of the latest update prompt/popup to enforce 3-day cadence.
+  void markUpdatePromptShown({DateTime? now}) {
+    _lastUpdatePromptAt = now ?? DateTime.now();
+    onPersistOption?.call(
+      'injadesk-update-prompt-last-ts',
+      _lastUpdatePromptAt!.millisecondsSinceEpoch.toString(),
+    );
+  }
+
+  /// Computes expiration timestamp for `amount` (01..99) of [unit] from [from].
+  static DateTime computeLockExpiry({
+    required int amount,
+    required InjaLockTimeUnit unit,
+    DateTime? from,
+  }) {
+    final base = from ?? DateTime.now();
+    final n = amount.clamp(1, 99);
+    switch (unit) {
+      case InjaLockTimeUnit.minute:
+        return base.add(Duration(minutes: n));
+      case InjaLockTimeUnit.hour:
+        return base.add(Duration(hours: n));
+      case InjaLockTimeUnit.day:
+        return base.add(Duration(days: n));
+      case InjaLockTimeUnit.week:
+        return base.add(Duration(days: n * 7));
+      case InjaLockTimeUnit.month:
+        return DateTime(
+          base.year,
+          base.month + n,
+          base.day,
+          base.hour,
+          base.minute,
+          base.second,
+        );
+      case InjaLockTimeUnit.year:
+        return DateTime(
+          base.year + n,
+          base.month,
+          base.day,
+          base.hour,
+          base.minute,
+          base.second,
+        );
+    }
+  }
+
+  /// Parses persisted unit name safely back to [InjaLockTimeUnit].
+  static InjaLockTimeUnit parseLockTimeUnit(String raw) {
+    for (final u in InjaLockTimeUnit.values) {
+      if (u.name == raw.trim().toLowerCase()) return u;
+    }
+    return InjaLockTimeUnit.hour;
+  }
+
+  void _ensurePasswordLockTimer() {
+    _passwordLockExpiryTimer?.cancel();
+    if (_passwordLockUntil == null) return;
+    _passwordLockExpiryTimer = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => checkPasswordLockExpiry(),
+    );
+  }
+
+  /// Locks temporary password for [amount] (`01..99`) × [unit] (`minute..year`).
+  /// Disables manual refresh until unlocked or expired.
+  void lockPasswordFor({
+    required int amount,
+    required InjaLockTimeUnit unit,
+    DateTime? now,
+  }) {
+    final clamped = amount.clamp(1, 99);
+    _passwordLockAmount = clamped;
+    _passwordLockUnit = unit;
+    _passwordLockUntil = computeLockExpiry(amount: clamped, unit: unit, from: now);
+    onPersistOption?.call(
+      'injadesk-password-lock-until',
+      _passwordLockUntil!.millisecondsSinceEpoch.toString(),
+    );
+    onPersistOption?.call('injadesk-password-lock-amount', clamped.toString());
+    onPersistOption?.call('injadesk-password-lock-unit', unit.name);
+    onPersistOption?.call('injadesk-ephemeral-password', _myTempPassword);
+    _ensurePasswordLockTimer();
+    notifyListeners();
+  }
+
+  /// Unlocks temporary password immediately (optionally rotating to a fresh password).
+  void unlockPassword({bool regenerateNow = false}) {
+    _passwordLockUntil = null;
+    _passwordLockExpiryTimer?.cancel();
+    _passwordLockExpiryTimer = null;
+    onPersistOption?.call('injadesk-password-lock-until', '');
+    if (regenerateNow) {
+      _myTempPassword = generateReadablePassword();
+      onPersistOption?.call('injadesk-ephemeral-password', _myTempPassword);
+    }
+    notifyListeners();
+  }
+
+  /// Checks whether the timed password lock has expired; if so, automatically
+  /// unlocks and rotates to a fresh random temporary password.
+  bool checkPasswordLockExpiry({DateTime? now}) {
+    if (_passwordLockUntil == null) return false;
+    final ref = now ?? DateTime.now();
+    if (!ref.isBefore(_passwordLockUntil!)) {
+      unlockPassword(regenerateNow: true);
+      return true;
+    }
+    return false;
+  }
 
   /// Readable 10-char password matching Spec §5.2 (`HM128 - GR569`, zero O/I/L).
   static String generateReadablePassword() {
@@ -296,6 +463,7 @@ class InjaAppController extends ChangeNotifier {
   void updateMyIdentity({
     required String numericId,
     String? aliasPhraseFa,
+    bool? isVanityPaid,
     String? tempPassword,
     bool? serviceReady,
   }) {
@@ -303,6 +471,7 @@ class InjaAppController extends ChangeNotifier {
       _myNumericId = normalizeNumericId(numericId);
     }
     if (aliasPhraseFa != null) _myAliasPhraseFa = aliasPhraseFa;
+    if (isVanityPaid != null) _isVanityPaid = isVanityPaid;
     if (tempPassword != null && tempPassword.isNotEmpty) {
       _myTempPassword = tempPassword;
     }
@@ -310,7 +479,8 @@ class InjaAppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void refreshTempPassword([String? customPassword]) {
+  void refreshTempPassword([String? customPassword, bool force = false]) {
+    if (!force && isPasswordLocked) return;
     _myTempPassword = (customPassword != null && customPassword.isNotEmpty)
         ? customPassword
         : generateReadablePassword();
@@ -323,6 +493,7 @@ class InjaAppController extends ChangeNotifier {
     required String name,
     required String email,
     String? aliasPhraseFa,
+    bool? isVanityPaid,
   }) {
     if (_isPortable) return;
     _isLoggedIn = true;
@@ -331,6 +502,9 @@ class InjaAppController extends ChangeNotifier {
     _userEmail = email;
     if (aliasPhraseFa != null && aliasPhraseFa.isNotEmpty) {
       _myAliasPhraseFa = aliasPhraseFa;
+    }
+    if (isVanityPaid != null) {
+      _isVanityPaid = isVanityPaid;
     }
     notifyListeners();
   }
@@ -352,12 +526,17 @@ class InjaAppController extends ChangeNotifier {
     _userName = null;
     _userEmail = null;
     _myAliasPhraseFa = null;
+    _isVanityPaid = false;
     _accountDevices = [];
     _favoritePeers = [];
     _myNumericId = isValidRawNumericId(newNumericId)
         ? normalizeNumericId(newNumericId)
         : '';
+    _passwordLockUntil = null;
+    _passwordLockExpiryTimer?.cancel();
+    _passwordLockExpiryTimer = null;
     _myTempPassword = generateReadablePassword();
+    onPersistOption?.call('injadesk-password-lock-until', '');
     onPersistOption?.call('injadesk-ephemeral-password', _myTempPassword);
     notifyListeners();
   }
@@ -538,6 +717,7 @@ class InjaAppController extends ChangeNotifier {
 
   /// Fetches live identity, account devices (if authenticated), and latest release metadata.
   Future<InjaAllocatedIdentity?> bootstrapFromServer({required String deviceFingerprint}) async {
+    _deviceUuid = deviceFingerprint;
     InjaAllocatedIdentity? allocated;
     try {
       allocated = await api.allocateIdentity(
@@ -548,6 +728,7 @@ class InjaAppController extends ChangeNotifier {
       );
       if (allocated != null && isValidRawNumericId(allocated.numericId)) {
         _myNumericId = normalizeNumericId(allocated.numericId);
+        _isVanityPaid = allocated.isVanityPaid;
         if (allocated.aliasPhraseFa != null && allocated.aliasPhraseFa!.isNotEmpty) {
           _myAliasPhraseFa = allocated.aliasPhraseFa;
         }
@@ -561,7 +742,10 @@ class InjaAppController extends ChangeNotifier {
 
     if (isLoggedIn && _accessToken != null) {
       try {
-        _accountDevices = await api.fetchAccountDevices(_accessToken!);
+        _accountDevices = await api.fetchAccountDevices(
+          _accessToken!,
+          deviceUuid: deviceFingerprint,
+        );
       } catch (_) {}
     }
     notifyListeners();
@@ -571,6 +755,7 @@ class InjaAppController extends ChangeNotifier {
   @override
   void dispose() {
     _resolveDebounce?.cancel();
+    _passwordLockExpiryTimer?.cancel();
     super.dispose();
   }
 }

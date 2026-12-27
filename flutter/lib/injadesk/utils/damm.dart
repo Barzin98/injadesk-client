@@ -143,13 +143,15 @@ TextDirection detectSmartInputDirection(
 }
 
 /// Classifies the user's target input box value to drive Tick #1 (structural validity).
+/// Accepts Persian 3-word phrases both space-separated (`نوبهار کارناوال باتری`) and
+/// dash-separated (`نوبهار - کارناوال - باتری`).
 TargetInputKind classifyTargetInput(String raw) {
   final trimmed = raw.trim();
   if (trimmed.isEmpty) return TargetInputKind.empty;
 
   if (containsPersianOrArabicLetters(trimmed)) {
     final words = trimmed
-        .split(RegExp(r'\s+'))
+        .split(RegExp(r'[\s\-–—ـ]+'))
         .where((w) => w.isNotEmpty)
         .toList(growable: false);
     if (words.length == 3 && words.every((w) => w.length >= 2)) {
@@ -175,6 +177,60 @@ TargetInputKind classifyTargetInput(String raw) {
   return TargetInputKind.numericInvalid;
 }
 
+/// Formats a 3-word Persian phrase for UI display:
+/// - Free tier (`isVanityPaid == false`): joins unrelated words with ` - ` (`نوبهار - کارناوال - باتری`)
+/// - Paid vanity phrases (`isVanityPaid == true`): keeps clean single spaces.
+String formatAliasPhraseForDisplay(String raw, {bool isVanityPaid = false}) {
+  final words = raw
+      .trim()
+      .split(RegExp(r'[\s\-–—ـ]+'))
+      .where((w) => w.isNotEmpty)
+      .toList(growable: false);
+  if (words.isEmpty) return '';
+  return isVanityPaid ? words.join(' ') : words.join(' - ');
+}
+
+/// Compares dot-separated numeric versions (e.g. `"2.0"` vs `"1.0.0.0"` -> `+1`).
+int compareSemanticVersions(String a, String b) {
+  List<int> parse(String raw) {
+    final cleaned = raw.trim().replaceFirst(RegExp(r'^[vV]'), '');
+    final base = cleaned.split(RegExp(r'[\-+ ]')).first;
+    return base
+        .split('.')
+        .where((s) => s.isNotEmpty)
+        .map((e) => int.tryParse(e.trim()) ?? 0)
+        .toList(growable: false);
+  }
+
+  final pa = parse(a);
+  final pb = parse(b);
+  final len = pa.length > pb.length ? pa.length : pb.length;
+  for (var i = 0; i < len; i++) {
+    final va = i < pa.length ? pa[i] : 0;
+    final vb = i < pb.length ? pb[i] : 0;
+    if (va != vb) return va.compareTo(vb);
+  }
+  return 0;
+}
+
+/// Builds the canonical scannable Quick Share QR URI (`injadesk://connect?...`)
+/// encoding the 10-digit numeric ID, optional Persian alias, and temporary password.
+String buildQuickShareQrPayload({
+  required String numericId,
+  String? aliasPhraseFa,
+  required String password,
+}) {
+  final cleanId = normalizeNumericId(numericId);
+  final params = <String, String>{
+    'id': cleanId,
+    if (aliasPhraseFa != null && aliasPhraseFa.trim().isNotEmpty)
+      'alias': aliasPhraseFa.trim(),
+    if (password.trim().isNotEmpty) 'pw': password.trim(),
+  };
+  return Uri(scheme: 'injadesk', host: 'connect', queryParameters: params)
+      .toString();
+}
+
 /// True when Tick #1 (structural check) should light up green.
 bool isTickOneGreen(String raw) {
   final kind = classifyTargetInput(raw);
@@ -182,3 +238,4 @@ bool isTickOneGreen(String raw) {
       kind == TargetInputKind.numericValidVanity ||
       kind == TargetInputKind.persianAliasCandidate;
 }
+

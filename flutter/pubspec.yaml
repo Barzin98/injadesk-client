@@ -5,8 +5,8 @@ description: inJaDesk Remote Desktop
 # pub.dev using `pub publish`. This is preferred for private packages.
 publish_to: "none" # Remove this line if you wish to publish to pub.dev
 
-# Independent InjaDesk OS binary version (Display Version is '1'; PE FileVersion is 1.0.0.1)
-version: 1.0.0+1
+# Independent InjaDesk OS binary version (Display Version is '2.0'; PE FileVersion is 2.0.0.0)
+version: 2.0.0+2
 
 environment:
   sdk: '^3.1.0'

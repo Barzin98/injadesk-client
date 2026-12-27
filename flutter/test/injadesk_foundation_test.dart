@@ -42,12 +42,34 @@ void main() {
       expect(validate10DigitId('۲۵ ۳۲ ۷۰ ۹۶ ۴$check'), isTrue);
     });
 
-    test('classifies 3-word Persian aliases and vanity 5-7 digit IDs', () {
+    test('classifies 3-word Persian aliases (with or without dashes) and vanity 5-7 digit IDs', () {
       expect(
         classifyTargetInput('کتاب درخت ماشین'),
         equals(TargetInputKind.persianAliasCandidate),
       );
-      expect(isTickOneGreen('کتاب درخت ماشین'), isTrue);
+      expect(
+        classifyTargetInput('نوبهار - کارناوال - باتری'),
+        equals(TargetInputKind.persianAliasCandidate),
+      );
+      expect(isTickOneGreen('نوبهار-کارناوال-باتری'), isTrue);
+      expect(
+        formatAliasPhraseForDisplay('نوبهار کارناوال باتری', isVanityPaid: false),
+        equals('نوبهار - کارناوال - باتری'),
+      );
+      expect(
+        formatAliasPhraseForDisplay('آسمان آبی روشن', isVanityPaid: true),
+        equals('آسمان آبی روشن'),
+      );
+      expect(compareSemanticVersions('2.0', '1.0.0.0'), greaterThan(0));
+      expect(compareSemanticVersions('1.0', '2.0'), lessThan(0));
+      expect(compareSemanticVersions('2.0', '2.0.0.0'), equals(0));
+      final qr = buildQuickShareQrPayload(
+        numericId: '25 32 70 96 43',
+        aliasPhraseFa: 'نوبهار - کارناوال - باتری',
+        password: 'GE039 - XD304',
+      );
+      expect(qr, startsWith('injadesk://connect?'));
+      expect(qr, contains('id=2532709643'));
       expect(
         classifyTargetInput('کتاب درخت'),
         equals(TargetInputKind.persianAliasIncomplete),
@@ -83,8 +105,8 @@ void main() {
       expect(dark.brightness, equals(Brightness.dark));
       expect(light.colorScheme.primary, equals(InjaPalette.light.violet));
       expect(dark.colorScheme.secondary, equals(InjaPalette.dark.cyan));
-      expect(kInjaDeskDisplayVersion, equals('1.0'));
-      expect(kInjaDeskBinaryVersion, equals('1.0.0.0'));
+      expect(kInjaDeskDisplayVersion, equals('2.0'));
+      expect(kInjaDeskBinaryVersion, equals('2.0.0.0'));
     });
 
     test('has full FA and EN translations with correct directions', () {
@@ -96,6 +118,8 @@ void main() {
       expect(en.t('app_name'), equals('inJaDesk'));
       expect(fa.t('tray_full_exit'), equals('خروج کامل'));
       expect(en.t('tray_full_exit'), equals('Full Exit & Stop'));
+      expect(fa.t('installer_update_btn'), equals('آپدیت به ورژن جدید'));
+      expect(en.t('installer_update_btn'), equals('Update to New Version'));
     });
   });
 }

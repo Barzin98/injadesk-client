@@ -19,6 +19,7 @@ import 'package:flutter_hbb/injadesk/session/inja_session_shell.dart';
 import 'package:flutter_hbb/injadesk/state/inja_app_controller.dart';
 import 'package:flutter_hbb/injadesk/telemetry/inja_crash_telemetry.dart';
 import 'package:flutter_hbb/injadesk/utils/damm.dart';
+import 'package:flutter_hbb/injadesk/widgets/inja_update_dialog.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher_string.dart';
@@ -28,7 +29,7 @@ import 'package:window_manager/window_manager.dart';
 /// to RustDesk FFI (`gFFI`/`bind`), Windows `window_manager`, DPAPI Auth Vault,
 /// Unified Login + Smart Merge, live `hbbs` online queries, Windows `.lnk` direct
 /// desktop shortcuts, one-time tray toast, heartbeat factory-reset, Crash Telemetry,
-/// and `api.injadesk.com`.
+/// Timed Password Lock persistence, and 3-day cadence In-App + System Tray Auto-Updater.
 class InjaDesktopHost extends StatefulWidget {
   final Widget Function(
     BuildContext context,
@@ -57,9 +58,12 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
   final InjaDpapiVault _vault = const InjaDpapiVault();
   Timer? _syncTimer;
   Timer? _heartbeatTimer;
+  Timer? _updatePollTimer;
   StreamSubscription<Uri>? _oauthSub;
   StreamSubscription? _uniLinksSub;
   bool _authModalOpen = false;
+  bool _updateDialogOpen = false;
+  bool _isHiddenInTray = false;
   String _deviceUuid = '';
   bool _serverIdAllocated = false;
 
@@ -137,6 +141,10 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
     final initialServerId =
         isValidRawNumericId(rawServerId) ? normalizeNumericId(rawServerId) : '';
     final savedEphemeralPass = _safeOpt('injadesk-ephemeral-password');
+    final savedLockUntilMs = int.tryParse(_safeOpt('injadesk-password-lock-until').trim());
+    final savedLockAmount = int.tryParse(_safeOpt('injadesk-password-lock-amount').trim()) ?? 1;
+    final savedLockUnit = InjaAppController.parseLockTimeUnit(_safeOpt('injadesk-password-lock-unit'));
+    final savedLastUpdateMs = int.tryParse(_safeOpt('injadesk-update-prompt-last-ts').trim());
 
     _controller = InjaAppController(
       initialLang: initialLang,
@@ -145,6 +153,14 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
       myTempPassword: savedEphemeralPass.isNotEmpty
           ? savedEphemeralPass
           : InjaAppController.generateReadablePassword(),
+      passwordLockUntil: savedLockUntilMs != null
+          ? DateTime.fromMillisecondsSinceEpoch(savedLockUntilMs)
+          : null,
+      passwordLockAmount: savedLockAmount,
+      passwordLockUnit: savedLockUnit,
+      lastUpdatePromptAt: savedLastUpdateMs != null
+          ? DateTime.fromMillisecondsSinceEpoch(savedLastUpdateMs)
+          : null,
       settings: InjaSettingsState(
         startWithWindows: _safeOpt('stop-service') != 'Y',
         closeToTray: true,
@@ -203,6 +219,10 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
     _heartbeatTimer = Timer.periodic(const Duration(seconds: 45), (_) {
       _pollHeartbeatAndFactoryReset();
     });
+    // Periodic background update check (works seamlessly even while minimized in System Tray)
+    _updatePollTimer = Timer.periodic(const Duration(hours: 6), (_) {
+      unawaited(_checkAndNotifyUpdateIfDue());
+    });
   }
 
   @override
@@ -211,10 +231,21 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
     _oauthSub?.cancel();
     _syncTimer?.cancel();
     _heartbeatTimer?.cancel();
+    _updatePollTimer?.cancel();
     windowManager.removeListener(this);
     _sessionController.dispose();
     _controller.dispose();
     super.dispose();
+  }
+
+  @override
+  void onWindowFocus() {
+    _isHiddenInTray = false;
+  }
+
+  @override
+  void onWindowRestore() {
+    _isHiddenInTray = false;
   }
 
   @override
@@ -297,7 +328,7 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
     }
 
     // Allocate authoritative 10-digit Damm ID immediately (don't block behind camera probe)
-    unawaited(_allocateAuthoritativeIdentity());
+    unawaited(_allocateAuthoritativeIdentity().then((_) => _maybePromptUpdateIfDue()));
 
     final hasCam = await _detectCameraHardware();
     if (mounted) {
@@ -507,29 +538,151 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
   }
 
   Future<void> _handleCloseToTray() async {
+    _isHiddenInTray = true;
     await windowManager.hide();
     final alreadyShown = _safeOpt('injadesk-tray-toast-shown') == 'Y';
     if (!alreadyShown && _controller.consumeOneTimeTrayToast() && Platform.isWindows) {
       final msg = _controller.strings.t('tray_running_toast');
-      unawaited(
-        Process.start(
-          'powershell',
-          [
-            '-NoProfile',
-            '-WindowStyle',
-            'Hidden',
-            '-Command',
-            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > \$null; "
-                "\$xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); "
-                "\$txt = \$xml.GetElementsByTagName('text'); \$txt[0].AppendChild(\$xml.CreateTextNode('inJaDesk')) > \$null; "
-                "\$txt[1].AppendChild(\$xml.CreateTextNode('$msg')) > \$null; "
-                "\$toast = [Windows.UI.Notifications.ToastNotification]::new(\$xml); "
-                "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('inJaDesk').Show(\$toast);",
-          ],
-          mode: ProcessStartMode.detached,
-        ).catchError((_) => throw StateError('toast skipped')),
-      );
+      unawaited(_showWindowsTrayBalloon(title: 'inJaDesk', body: msg));
     }
+  }
+
+  Future<void> _showWindowsTrayBalloon({
+    required String title,
+    required String body,
+  }) async {
+    if (!Platform.isWindows) return;
+    final safeTitle = title.replaceAll("'", "''");
+    final safeBody = body.replaceAll("'", "''");
+    final exe = Platform.resolvedExecutable.replaceAll("'", "''");
+    final ps = '''
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+\$ni = New-Object System.Windows.Forms.NotifyIcon
+try { \$ni.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon('$exe') } catch { \$ni.Icon = [System.Drawing.SystemIcons]::Information }
+\$ni.BalloonTipTitle = '$safeTitle'
+\$ni.BalloonTipText = '$safeBody'
+\$ni.BalloonTipIcon = [System.Windows.Forms.ToolTipIcon]::Info
+\$ni.Visible = \$true
+\$ni.ShowBalloonTip(9000)
+Start-Sleep -Seconds 10
+\$ni.Visible = \$false
+\$ni.Dispose()
+''';
+    try {
+      await Process.start(
+        'powershell',
+        ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', ps],
+        runInShell: false,
+        mode: ProcessStartMode.detached,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _checkAndNotifyUpdateIfDue() async {
+    if (!mounted) return;
+    try {
+      final upd = await _controller.api.checkUpdate(platform: 'windows');
+      if (upd != null) {
+        _controller.setUpdateInfo(upd);
+      }
+    } catch (_) {}
+    await _maybePromptUpdateIfDue();
+  }
+
+  Future<void> _maybePromptUpdateIfDue() async {
+    if (!mounted) return;
+    final info = _controller.updateInfo;
+    if (info == null || !_controller.shouldShowUpdatePromptNow()) return;
+
+    _controller.markUpdatePromptShown();
+    final isVisible = !_isHiddenInTray && (await _isWindowVisibleSafe());
+
+    if (!isVisible) {
+      final s = _controller.strings;
+      final isFa = _controller.lang == InjaLang.fa;
+      final title = isFa
+          ? 'نسخه جدید ${info.displayVersion} اینجادسک آماده است'
+          : 'inJaDesk ${info.displayVersion} Update Available';
+      unawaited(_showWindowsTrayBalloon(
+        title: title,
+        body: s.t('updater_tray_body'),
+      ));
+      return;
+    }
+
+    if (_updateDialogOpen || _sessionController.hasActiveSessions) return;
+    await _openAutoUpdateDialog(info);
+  }
+
+  Future<bool> _isWindowVisibleSafe() async {
+    try {
+      return await windowManager.isVisible();
+    } catch (_) {
+      return !_isHiddenInTray;
+    }
+  }
+
+  Future<void> _openAutoUpdateDialog(InjaUpdateInfo info) async {
+    if (!mounted || _updateDialogOpen) return;
+    _updateDialogOpen = true;
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: !info.forceUpdate,
+        builder: (_) => InjaUpdateDialog(
+          updateInfo: info,
+          api: _controller.api,
+          lang: _controller.lang,
+          isDark: _controller.isDark,
+          isPortable: _controller.isPortable,
+          onLaunchDownloadedInstaller: _launchDownloadedUpdateAndExit,
+          onFallbackOpenUrl: (url) async {
+            if (await canLaunchUrlString(url)) {
+              await launchUrlString(url, mode: LaunchMode.externalApplication);
+            }
+          },
+        ),
+      );
+    } finally {
+      _updateDialogOpen = false;
+    }
+  }
+
+  Future<void> _launchDownloadedUpdateAndExit(File downloadedFile) async {
+    try {
+      await windowManager.hide();
+    } catch (_) {}
+    if (!_controller.isPortable) {
+      try {
+        final flagFile = File(
+          '${Directory.systemTemp.path}${Platform.pathSeparator}injadesk_auto_upgrade.flag',
+        );
+        await flagFile.writeAsString(
+          DateTime.now().millisecondsSinceEpoch.toString(),
+          flush: true,
+        );
+      } catch (_) {}
+    }
+    try {
+      await bind.mainStopService();
+    } catch (_) {}
+    try {
+      await Process.start(
+        downloadedFile.path,
+        _controller.isPortable ? const [] : const ['--install', '--auto-upgrade'],
+        workingDirectory: downloadedFile.parent.path,
+        mode: ProcessStartMode.detached,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    } catch (_) {}
+    try {
+      await gFFI.close();
+    } catch (_) {}
+    try {
+      await windowManager.setPreventClose(false);
+    } catch (_) {}
+    exit(0);
   }
 
   Future<void> _handleFullExit() async {
@@ -632,12 +785,7 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
   }
 
   Future<void> _handleStartAutoUpdate(InjaUpdateInfo info) async {
-    final url = _controller.isPortable && info.portableDownloadUrl.isNotEmpty
-        ? info.portableDownloadUrl
-        : info.downloadUrl;
-    if (url.isNotEmpty && await canLaunchUrlString(url)) {
-      await launchUrlString(url, mode: LaunchMode.externalApplication);
-    }
+    await _openAutoUpdateDialog(info);
   }
 
   void _openUnifiedAuthModal({String? contextualSubtitle}) {

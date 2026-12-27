@@ -71,14 +71,14 @@ void main() {
       await tester.pump();
       expect(connectedId, peerId);
 
-      // 6. Signing in reveals user's 3-word alias immediately
+      // 6. Signing in reveals user's 3-word alias immediately with free-tier dashes
       ctrl.setAuthenticatedUser(
         token: 'tok-123',
         name: 'برزین',
         email: 'barzin@example.com',
       );
       await tester.pumpAndSettle();
-      expect(find.text('سیب دریا باران'), findsOneWidget);
+      expect(find.text('سیب - دریا - باران'), findsOneWidget);
       expect(find.byKey(const ValueKey('copy_my_alias_btn')), findsOneWidget);
     },
   );
@@ -183,9 +183,9 @@ void main() {
           ),
         ],
         updateInfo: const InjaUpdateInfo(
-          displayVersion: '1.1',
-          fileVersion: '1.1.0.0',
-          downloadUrl: 'https://dl.injadesk.com/windows/InjaDesk-Setup-v1.1-x64.exe',
+          displayVersion: '2.1',
+          fileVersion: '2.1.0.0',
+          downloadUrl: 'https://dl.injadesk.com/windows/inJaDesk%20Installer%20-%20ver%202.1.exe',
           portableDownloadUrl: '',
           sha256: '',
           changelogFa: 'بهبود موتور کیفیت هوشمند',
@@ -248,11 +248,12 @@ void main() {
       await tester.pump();
       expect(restarted, isTrue);
 
-      // 7. Footer version badge shows update available and opens Changelog modal
+      // 7. Footer version badge shows update available and opens Auto-Updater dialog
       await tester.tap(find.byKey(const ValueKey('footer_version_badge')));
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.textContaining('بهبود موتور کیفیت هوشمند'), findsOneWidget);
-      await tester.tap(find.text('بستن'));
+      expect(find.byKey(const ValueKey('updater_auto_install_btn')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('updater_later_btn')));
       await tester.pump(const Duration(milliseconds: 300));
 
       // 8. In-window Settings opens smoothly with Advanced Settings toggle
@@ -317,4 +318,88 @@ void main() {
       expect((enClose.right - faClose.right).abs(), lessThan(2.0));
     },
   );
+
+  testWidgets(
+    'v2.0 Quick Share modal (QR + Email + SMS), Timed Password Lock (01..99 auto zero-pad, disabled refresh, auto-expiry), and 3-day update cooldown',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(920, 620);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final myId = valid10DigitId('253270964');
+      final ctrl = InjaAppController(
+        myNumericId: myId,
+        myAliasPhraseFa: 'نوبهار کارناوال باتری',
+        myTempPassword: 'GE039 - XD304',
+        isLoggedIn: true,
+        accessToken: 'test-token',
+        updateInfo: const InjaUpdateInfo(
+          displayVersion: '2.1',
+          fileVersion: '2.1.0.0',
+          downloadUrl: 'https://dl.injadesk.com/windows/test.exe',
+          portableDownloadUrl: '',
+          sha256: '',
+          changelogFa: 'تغییرات نسخه جدید',
+          changelogEn: 'New version changes',
+          forceUpdate: false,
+        ),
+      );
+      addTearDown(ctrl.dispose);
+
+      // 1. 3-day cooldown logic verification
+      final t0 = DateTime(2026, 12, 27, 10, 0);
+      expect(ctrl.shouldShowUpdatePromptNow(now: t0), isTrue);
+      ctrl.markUpdatePromptShown(now: t0);
+      expect(ctrl.shouldShowUpdatePromptNow(now: t0.add(const Duration(hours: 71))), isFalse);
+      expect(ctrl.shouldShowUpdatePromptNow(now: t0.add(const Duration(days: 3))), isTrue);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: InjaTheme.build(Brightness.light),
+          home: Scaffold(body: InjaMainWindow(controller: ctrl)),
+        ),
+      );
+      await tester.pump();
+
+      // 2. Quick Share button opens modal with QR box + Email & SMS options
+      await tester.tap(find.byKey(const ValueKey('quick_share_btn')));
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.byKey(const ValueKey('quick_share_qr_box')), findsOneWidget);
+      expect(find.byKey(const ValueKey('quick_share_email_option')), findsOneWidget);
+      expect(find.byKey(const ValueKey('quick_share_sms_option')), findsOneWidget);
+      Navigator.of(tester.element(find.byKey(const ValueKey('quick_share_dialog')))).pop();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      // 3. Timed Password Lock: enter 5 -> auto pads to 05, apply -> shows unlock instructions & disables refresh
+      await tester.tap(find.byKey(const ValueKey('lock_password_btn')));
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.enterText(find.byKey(const ValueKey('pw_lock_amount_input')), '5');
+      await tester.tap(find.byKey(const ValueKey('pw_lock_apply_btn')));
+      await tester.pump(const Duration(milliseconds: 250));
+
+      expect(ctrl.isPasswordLocked, isTrue);
+      expect(ctrl.passwordLockAmount, 5);
+      expect(find.byKey(const ValueKey('pw_lock_confirmation_view')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('pw_lock_confirm_ok_btn')));
+      await tester.pump(const Duration(milliseconds: 250));
+
+      // Refresh button MUST be disabled and password MUST stay unchanged while locked
+      final beforePw = ctrl.myTempPassword;
+      ctrl.refreshTempPassword();
+      expect(ctrl.myTempPassword, equals(beforePw));
+      final refreshBtn = tester.widget<IconButton>(
+        find.byKey(const ValueKey('refresh_password_btn')),
+      );
+      expect(refreshBtn.onPressed, isNull);
+
+      // Expiry auto-unlocks and rotates password to a brand-new random value
+      final expired = ctrl.checkPasswordLockExpiry(
+        now: DateTime.now().add(const Duration(hours: 6)),
+      );
+      expect(expired, isTrue);
+      expect(ctrl.isPasswordLocked, isFalse);
+      expect(ctrl.myTempPassword, isNot(equals(beforePw)));
+    },
+  );
 }
+

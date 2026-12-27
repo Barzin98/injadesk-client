@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:http/http.dart' as http;
+import 'package:flutter_hbb/injadesk/utils/damm.dart';
 import 'package:flutter_hbb/injadesk/version.dart';
 
 /// Structured response from `POST /api/v1/identity/allocate`.
@@ -9,6 +11,7 @@ class InjaAllocatedIdentity {
   final String? aliasPhraseFa;
   final bool aliasVisible;
   final bool isEphemeralPortable;
+  final bool isVanityPaid;
 
   const InjaAllocatedIdentity({
     required this.numericId,
@@ -16,6 +19,7 @@ class InjaAllocatedIdentity {
     this.aliasPhraseFa,
     required this.aliasVisible,
     required this.isEphemeralPortable,
+    this.isVanityPaid = false,
   });
 
   factory InjaAllocatedIdentity.fromJson(Map<String, dynamic> json) {
@@ -25,8 +29,69 @@ class InjaAllocatedIdentity {
       aliasPhraseFa: json['alias_phrase_fa'] as String?,
       aliasVisible: json['alias_visible'] == true || json['alias_locked'] == false,
       isEphemeralPortable: json['is_ephemeral_portable'] == true,
+      isVanityPaid: json['is_vanity_paid'] == true,
     );
   }
+}
+
+/// Annual combined Email+SMS sharing allowance returned by `/api/v1/identity/share/quota`.
+class InjaShareQuota {
+  final int annualLimit;
+  final int usedThisYear;
+  final int remaining;
+  final String planCode;
+  final bool isPaidPlan;
+  final bool upgradeRequired;
+
+  const InjaShareQuota({
+    required this.annualLimit,
+    required this.usedThisYear,
+    required this.remaining,
+    this.planCode = 'free_launch',
+    this.isPaidPlan = false,
+    this.upgradeRequired = false,
+  });
+
+  factory InjaShareQuota.fromJson(Map<String, dynamic> json) {
+    final limit = (json['annual_limit'] is num) ? (json['annual_limit'] as num).toInt() : 10;
+    final used = (json['used_this_year'] is num) ? (json['used_this_year'] as num).toInt() : 0;
+    final rem = (json['remaining'] is num)
+        ? (json['remaining'] as num).toInt()
+        : (limit - used).clamp(0, limit);
+    return InjaShareQuota(
+      annualLimit: limit,
+      usedThisYear: used,
+      remaining: rem,
+      planCode: (json['plan_code'] ?? 'free_launch').toString(),
+      isPaidPlan: json['is_paid_plan'] == true,
+      upgradeRequired: json['upgrade_required'] == true || rem <= 0,
+    );
+  }
+}
+
+/// Structured result of `POST /api/v1/identity/share`.
+class InjaShareResponse {
+  final bool sent;
+  final String channel;
+  final String provider;
+  final String recipientMasked;
+  final InjaShareQuota? quota;
+  final String? errorCode;
+  final String? errorMessageFa;
+  final String? errorMessageEn;
+  final int statusCode;
+
+  const InjaShareResponse({
+    required this.sent,
+    required this.channel,
+    this.provider = '',
+    this.recipientMasked = '',
+    this.quota,
+    this.errorCode,
+    this.errorMessageFa,
+    this.errorMessageEn,
+    this.statusCode = 200,
+  });
 }
 
 /// Structured response from `POST /api/v1/identity/resolve`.
@@ -73,6 +138,7 @@ class InjaUpdateInfo {
   final String downloadUrl;
   final String portableDownloadUrl;
   final String sha256;
+  final String portableSha256;
   final String changelogFa;
   final String changelogEn;
   final bool forceUpdate;
@@ -83,6 +149,7 @@ class InjaUpdateInfo {
     required this.downloadUrl,
     required this.portableDownloadUrl,
     required this.sha256,
+    this.portableSha256 = '',
     required this.changelogFa,
     required this.changelogEn,
     required this.forceUpdate,
@@ -95,26 +162,17 @@ class InjaUpdateInfo {
       downloadUrl: (json['download_url'] ?? '').toString(),
       portableDownloadUrl: (json['portable_download_url'] ?? '').toString(),
       sha256: (json['sha256'] ?? '').toString(),
+      portableSha256: (json['portable_sha256'] ?? '').toString(),
       changelogFa: (json['changelog_fa'] ?? json['notes_fa'] ?? '').toString(),
       changelogEn: (json['changelog_en'] ?? json['notes_en'] ?? '').toString(),
-      forceUpdate: json['force_update'] == true,
+      forceUpdate: json['force_update'] == true || json['mandatory'] == true,
     );
   }
 
-  /// True when remote semantic 4-part version is strictly newer than local binary.
-  bool get hasNewerVersion => _compareVersions(fileVersion, kInjaDeskBinaryVersion) > 0;
-
-  static int _compareVersions(String a, String b) {
-    final pa = a.split('.').map((e) => int.tryParse(e.trim()) ?? 0).toList();
-    final pb = b.split('.').map((e) => int.tryParse(e.trim()) ?? 0).toList();
-    final len = pa.length > pb.length ? pa.length : pb.length;
-    for (var i = 0; i < len; i++) {
-      final va = i < pa.length ? pa[i] : 0;
-      final vb = i < pb.length ? pb[i] : 0;
-      if (va != vb) return va.compareTo(vb);
-    }
-    return 0;
-  }
+  /// True when remote semantic version is strictly newer than the running binary.
+  bool get hasNewerVersion =>
+      compareSemanticVersions(fileVersion, kInjaDeskBinaryVersion) > 0 ||
+      compareSemanticVersions(displayVersion, kInjaDeskDisplayVersion) > 0;
 }
 
 /// Remote peer record used across Recent, Favorites, My Devices, and LAN tabs.
@@ -201,6 +259,7 @@ class InjaApiService {
       h['Authorization'] = 'Bearer $bearerToken';
     }
     if (deviceUuid != null && deviceUuid.isNotEmpty) {
+      h['X-InjaDesk-Device-UUID'] = deviceUuid;
       h['X-Device-UUID'] = deviceUuid;
     }
     return h;
@@ -275,10 +334,13 @@ class InjaApiService {
     return null;
   }
 
-  Future<List<InjaPeerItem>> fetchAccountDevices(String bearerToken) async {
+  Future<List<InjaPeerItem>> fetchAccountDevices(
+    String bearerToken, {
+    String? deviceUuid,
+  }) async {
     final uri = Uri.parse('$baseUrl/api/v1/devices');
     final resp = await _client
-        .get(uri, headers: _headers(bearerToken))
+        .get(uri, headers: _headers(bearerToken, deviceUuid))
         .timeout(const Duration(seconds: 8));
     if (resp.statusCode >= 200 && resp.statusCode < 300) {
       final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
@@ -444,4 +506,129 @@ class InjaApiService {
         .timeout(const Duration(seconds: 8));
     return resp.statusCode >= 200 && resp.statusCode < 300;
   }
+
+  /// Fetches the authenticated user's rolling 365-day combined Email+SMS share quota.
+  Future<InjaShareQuota?> fetchShareQuota({
+    required String bearerToken,
+    String? deviceUuid,
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/v1/identity/share/quota');
+    final resp = await _client
+        .get(uri, headers: _headers(bearerToken, deviceUuid))
+        .timeout(const Duration(seconds: 8));
+    if (resp.statusCode >= 200 && resp.statusCode < 300) {
+      final data = jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+      return InjaShareQuota.fromJson(data);
+    }
+    return null;
+  }
+
+  /// Dispatches Quick Share invitation via Email (inline QR + credentials) or SMS (text credentials).
+  Future<InjaShareResponse> sendQuickShare({
+    required String bearerToken,
+    String? deviceUuid,
+    required String channel,
+    required String recipient,
+    required String numericId,
+    String? aliasPhraseFa,
+    required String password,
+    String lang = 'fa',
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/v1/identity/share');
+    final resp = await _client
+        .post(
+          uri,
+          headers: _headers(bearerToken, deviceUuid),
+          body: jsonEncode({
+            'channel': channel,
+            'recipient': recipient.trim(),
+            'numeric_id': normalizeNumericId(numericId),
+            if (aliasPhraseFa != null && aliasPhraseFa.trim().isNotEmpty)
+              'alias_phrase_fa': aliasPhraseFa.trim(),
+            'password': password.trim(),
+            'lang': lang,
+          }),
+        )
+        .timeout(const Duration(seconds: 15));
+    final map = _decodeResponseMap(resp);
+    final quotaMap = map['quota'] is Map<String, dynamic>
+        ? map['quota'] as Map<String, dynamic>
+        : null;
+    if (resp.statusCode >= 200 && resp.statusCode < 300) {
+      return InjaShareResponse(
+        sent: map['sent'] == true,
+        channel: (map['channel'] ?? channel).toString(),
+        provider: (map['provider'] ?? '').toString(),
+        recipientMasked: (map['recipient_masked'] ?? '').toString(),
+        quota: quotaMap != null ? InjaShareQuota.fromJson(quotaMap) : null,
+        statusCode: resp.statusCode,
+      );
+    }
+    return InjaShareResponse(
+      sent: false,
+      channel: channel,
+      quota: quotaMap != null ? InjaShareQuota.fromJson(quotaMap) : null,
+      errorCode: map['code']?.toString(),
+      errorMessageFa: map['message_fa']?.toString(),
+      errorMessageEn: map['error']?.toString(),
+      statusCode: resp.statusCode,
+    );
+  }
+
+  /// Streams an installer or package download to [destination] with live byte progress callbacks.
+  Future<File> downloadFileWithProgress({
+    required String url,
+    required File destination,
+    void Function(int receivedBytes, int totalBytes)? onProgress,
+    Duration connectTimeout = const Duration(seconds: 15),
+  }) async {
+    final uri = Uri.parse(url);
+    final req = http.Request('GET', uri);
+    req.headers['User-Agent'] = 'inJaDesk/$kInjaDeskBinaryVersion';
+    final streamed = await _client.send(req).timeout(connectTimeout);
+    if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+      throw HttpException('Download failed with HTTP ${streamed.statusCode}', uri: uri);
+    }
+    final total = streamed.contentLength ?? -1;
+    await destination.parent.create(recursive: true);
+    final sink = destination.openWrite();
+    var received = 0;
+    try {
+      await for (final chunk in streamed.stream) {
+        sink.add(chunk);
+        received += chunk.length;
+        onProgress?.call(received, total);
+      }
+      await sink.flush();
+    } finally {
+      await sink.close();
+    }
+    return destination;
+  }
+
+  /// Verifies SHA-256 of [file] against [expectedSha256] on Windows when hash is provided.
+  static Future<bool> verifyFileSha256(File file, String expectedSha256) async {
+    final cleanExpected = expectedSha256.trim().toLowerCase();
+    if (cleanExpected.isEmpty) return true;
+    if (!Platform.isWindows) return true;
+    try {
+      final res = await Process.run(
+        'powershell',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-WindowStyle',
+          'Hidden',
+          '-Command',
+          "(Get-FileHash -Algorithm SHA256 -LiteralPath '${file.path.replaceAll("'", "''")}').Hash.ToLowerInvariant()",
+        ],
+        runInShell: false,
+      ).timeout(const Duration(seconds: 20));
+      final actual = res.stdout.toString().trim().toLowerCase();
+      return actual == cleanExpected;
+    } catch (_) {
+      return false;
+    }
+  }
 }
+

@@ -106,7 +106,7 @@ Future<void> main(List<String> args) async {
     await windowManager.ensureInitialized();
     runConnectionManagerScreen();
   } else if (args.contains('--install')) {
-    runInstallPage();
+    runInstallPage(args);
   } else if (args.contains('--uninstall-ui')) {
     runUninstallPage();
   } else {
@@ -512,14 +512,19 @@ void _runApp(
   ));
 }
 
-void runInstallPage() async {
+void runInstallPage([List<String> args = const []]) async {
   await windowManager.ensureInitialized();
   await initEnv(kAppTypeMain);
-  _runApp('', const InstallPage(), ThemeMode.light);
+  final autoUpgrade = args.contains('--auto-upgrade') ||
+      InstallPage.consumeAutoUpgradeMarkerIfPresent();
+  final initialSize = autoUpgrade
+      ? const Size(680, 670)
+      : const Size(456, 286);
+  _runApp('', InstallPage(autoUpgrade: autoUpgrade), ThemeMode.light);
   WindowOptions windowOptions =
-      getHiddenTitleBarWindowOptions(size: const Size(680, 670), center: true);
+      getHiddenTitleBarWindowOptions(size: initialSize, center: true);
   windowManager.waitUntilReadyToShow(windowOptions, () async {
-    await windowManager.setSize(const Size(680, 670));
+    await windowManager.setSize(initialSize);
     await windowManager.setResizable(false);
     await windowManager.setMaximizable(false);
     await windowManager.show();

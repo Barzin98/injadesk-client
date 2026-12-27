@@ -3,28 +3,50 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/injadesk/i18n/inja_strings.dart';
 import 'package:flutter_hbb/injadesk/installer/inja_legal_texts.dart';
+import 'package:flutter_hbb/injadesk/services/inja_api_service.dart';
 import 'package:flutter_hbb/injadesk/theme/inja_theme.dart';
+import 'package:flutter_hbb/injadesk/utils/damm.dart';
 import 'package:flutter_hbb/injadesk/version.dart';
 
-enum InjaInstallPhase { ready, installing, completed, error }
+enum InjaInstallPhase {
+  checkingUpdate,
+  preUpdateAvailable,
+  preDownloadingUpdate,
+  ready,
+  downgradeBlocked,
+  installing,
+  completed,
+  error,
+}
 
 /// Thrown by [onPerformInstall] when the user cancels the Windows UAC elevation prompt.
 class InjaInstallCancelledException implements Exception {
   const InjaInstallCancelledException();
 }
 
-/// Modern single-window InjaDesk Installer UI (Spec §3):
-/// - Zero tedious Next > Next steps and never silent
-/// - Top Iran / UK flag language switcher (defaults to Persian RTL; flips full UI + agreement to EN LTR)
-/// - Official brand logo + brand-themed "اینجادسک" / "inJaDesk" wordmark
-/// - Comprehensive offline Legal Agreement modal with "مطالعه کردم ؛ موافقم" confirmation button
-/// - Prominent Install CTA + elevated default install path section + corner Version badge
-/// - Distinctive animated installation progress screen -> 10-second completion screen with live countdown button
+/// Smart Single-Window InjaDesk Installer UI (v2.0 — ADR-024):
+/// - Compact Pre-Install Update Checker mini-window (456×286) before main window
+/// - In-app download & automatic launch if a newer installer exists on server
+/// - Smart Windows version detection: Upgrade CTA ("آپدیت به ورژن جدید") vs Downgrade Guard
+/// - Top Iran / UK flag language switcher (defaults to Persian RTL)
+/// - Official brand logo, offline Legal Agreement modal, animated install, 10s auto-launch
 class InjaInstallerView extends StatefulWidget {
+  static const Size miniWindowSize = Size(456, 286);
+  static const Size mainWindowSize = Size(680, 670);
+
   final Future<void> Function(InjaLang selectedLang, String installPath)
       onPerformInstall;
   final VoidCallback onClose;
   final Future<void> Function(String installPath)? onCompleteAndLaunch;
+  final Future<String?> Function()? onDetectInstalledVersion;
+  final Future<InjaUpdateInfo?> Function()? onCheckServerLatestVersion;
+  final Future<void> Function(
+    InjaUpdateInfo info,
+    void Function(int receivedBytes, int totalBytes) onProgress,
+  )? onDownloadAndLaunchNewerInstaller;
+  final Future<void> Function(Size size)? onResizeWindow;
+  final String? initialInstalledVersion;
+  final bool autoUpgrade;
   final Duration completionDelay;
   final Widget Function(Widget child)? titleBarWrapper;
 
@@ -33,6 +55,12 @@ class InjaInstallerView extends StatefulWidget {
     required this.onPerformInstall,
     required this.onClose,
     this.onCompleteAndLaunch,
+    this.onDetectInstalledVersion,
+    this.onCheckServerLatestVersion,
+    this.onDownloadAndLaunchNewerInstaller,
+    this.onResizeWindow,
+    this.initialInstalledVersion,
+    this.autoUpgrade = false,
     this.completionDelay = const Duration(seconds: 10),
     this.titleBarWrapper,
   });
@@ -46,7 +74,7 @@ class _InjaInstallerViewState extends State<InjaInstallerView>
   static const String _fixedInstallPath = r'C:\Program Files\inJaDesk';
 
   InjaLang _lang = InjaLang.fa;
-  InjaInstallPhase _phase = InjaInstallPhase.ready;
+  late InjaInstallPhase _phase;
   int _activeStepIndex = 0;
   double _progress = 0.0;
   String? _errorMessage;
@@ -55,6 +83,14 @@ class _InjaInstallerViewState extends State<InjaInstallerView>
   Timer? _progressTimer;
   Timer? _countdownTimer;
   late final AnimationController _haloController;
+
+  // Smart version detection & Pre-install update checker state
+  String? _installedVersion;
+  bool _isUpgradeMode = false;
+  InjaUpdateInfo? _newerServerRelease;
+  int _preDlReceived = 0;
+  int _preDlTotal = -1;
+  String? _preDlError;
 
   InjaStrings get _s => InjaStrings(_lang);
 
@@ -78,6 +114,138 @@ class _InjaInstallerViewState extends State<InjaInstallerView>
       vsync: this,
       duration: const Duration(milliseconds: 2200),
     );
+    _installedVersion = widget.initialInstalledVersion?.trim();
+    _applyInstalledVersionState();
+
+    if (!widget.autoUpgrade && widget.onCheckServerLatestVersion != null) {
+      _phase = InjaInstallPhase.checkingUpdate;
+      _haloController.repeat();
+      unawaited(_runPreInstallBootstrap());
+    } else {
+      _phase = _isDowngradeBlocked()
+          ? InjaInstallPhase.downgradeBlocked
+          : InjaInstallPhase.ready;
+      if (widget.onDetectInstalledVersion != null) {
+        unawaited(_detectInstalledVersionOnly());
+      }
+      if (widget.autoUpgrade && !_isDowngradeBlocked()) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_startInstall());
+        });
+      }
+    }
+  }
+
+  bool _isDowngradeBlocked() {
+    final inst = _installedVersion;
+    if (inst == null || inst.isEmpty) return false;
+    return compareSemanticVersions(inst, kInjaDeskDisplayVersion) > 0;
+  }
+
+  void _applyInstalledVersionState() {
+    final inst = _installedVersion;
+    if (inst == null || inst.isEmpty) {
+      _isUpgradeMode = false;
+      return;
+    }
+    _isUpgradeMode = compareSemanticVersions(inst, kInjaDeskDisplayVersion) < 0;
+  }
+
+  Future<void> _detectInstalledVersionOnly() async {
+    try {
+      final detected = (await widget.onDetectInstalledVersion!())?.trim();
+      if (!mounted) return;
+      setState(() {
+        _installedVersion = detected;
+        _applyInstalledVersionState();
+        if (_phase == InjaInstallPhase.ready && _isDowngradeBlocked()) {
+          _phase = InjaInstallPhase.downgradeBlocked;
+        }
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _runPreInstallBootstrap() async {
+    final startedAt = DateTime.now();
+    String? detected;
+    InjaUpdateInfo? latest;
+
+    await Future.wait([
+      if (widget.onDetectInstalledVersion != null)
+        widget.onDetectInstalledVersion!()
+            .then((v) => detected = v?.trim())
+            .catchError((_) => null),
+      widget.onCheckServerLatestVersion!()
+          .timeout(const Duration(seconds: 5), onTimeout: () => null)
+          .then((v) => latest = v)
+          .catchError((_) => null),
+    ]);
+
+    // Brief minimum dwell so the compact checker mini-window never flickers abruptly
+    final elapsed = DateTime.now().difference(startedAt);
+    const minCheckDwell = Duration(milliseconds: 650);
+    if (elapsed < minCheckDwell) {
+      await Future<void>.delayed(minCheckDwell - elapsed);
+    }
+    if (!mounted) return;
+
+    if (detected != null && detected!.isNotEmpty) {
+      _installedVersion = detected;
+      _applyInstalledVersionState();
+    }
+
+    if (latest != null && latest!.hasNewerVersion && latest!.downloadUrl.isNotEmpty) {
+      _haloController.stop();
+      setState(() {
+        _newerServerRelease = latest;
+        _phase = InjaInstallPhase.preUpdateAvailable;
+      });
+      return;
+    }
+
+    await _proceedToMainInstaller();
+  }
+
+  Future<void> _proceedToMainInstaller() async {
+    _haloController.stop();
+    await widget.onResizeWindow?.call(InjaInstallerView.mainWindowSize);
+    if (!mounted) return;
+    setState(() {
+      _phase = _isDowngradeBlocked()
+          ? InjaInstallPhase.downgradeBlocked
+          : InjaInstallPhase.ready;
+    });
+  }
+
+  Future<void> _downloadAndLaunchNewerInstaller() async {
+    final info = _newerServerRelease;
+    if (info == null || widget.onDownloadAndLaunchNewerInstaller == null) {
+      await _proceedToMainInstaller();
+      return;
+    }
+    setState(() {
+      _phase = InjaInstallPhase.preDownloadingUpdate;
+      _preDlReceived = 0;
+      _preDlTotal = -1;
+      _preDlError = null;
+    });
+    try {
+      await widget.onDownloadAndLaunchNewerInstaller!(info, (received, total) {
+        if (!mounted) return;
+        setState(() {
+          _preDlReceived = received;
+          _preDlTotal = total;
+        });
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _preDlError = _lang == InjaLang.fa
+            ? 'دانلود نسخه جدید ناموفق بود؛ می‌توانید با همین نسخه ادامه دهید.'
+            : 'Could not download the latest version. You can continue with this installer.';
+        _phase = InjaInstallPhase.preUpdateAvailable;
+      });
+    }
   }
 
   @override
@@ -548,9 +716,302 @@ class _InjaInstallerViewState extends State<InjaInstallerView>
     );
   }
 
+  bool get _isMiniWindowPhase =>
+      _phase == InjaInstallPhase.checkingUpdate ||
+      _phase == InjaInstallPhase.preUpdateAvailable ||
+      _phase == InjaInstallPhase.preDownloadingUpdate;
+
+  Widget _buildMiniCheckerWindow(InjaPalette p) {
+    final isFa = _lang == InjaLang.fa;
+    final newer = _newerServerRelease;
+    final pct = _preDlTotal > 0
+        ? ((_preDlReceived / _preDlTotal) * 100).round().clamp(0, 100)
+        : 0;
+    final recvMb = (_preDlReceived / (1024 * 1024)).toStringAsFixed(1);
+    final totalMb = _preDlTotal > 0
+        ? (_preDlTotal / (1024 * 1024)).toStringAsFixed(1)
+        : '';
+
+    return Directionality(
+      textDirection: _s.direction,
+      child: Container(
+        key: const ValueKey('installer_precheck_mini_window'),
+        decoration: BoxDecoration(
+          gradient: p.canvasGradient,
+          border: Border.all(color: p.borderStrong, width: 1.2),
+        ),
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 10, 18, 14),
+            child: Column(
+              children: [
+                (widget.titleBarWrapper ?? (Widget c) => c)(
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          Image.asset(
+                            'assets/injadesk/app_icon.png',
+                            width: 22,
+                            height: 22,
+                            errorBuilder: (_, __, ___) =>
+                                Icon(Icons.bolt_rounded, size: 18, color: p.violet),
+                          ),
+                          const SizedBox(width: 7),
+                          Text(
+                            isFa ? kInjaDeskAppNameFa : kInjaDeskAppNameEn,
+                            style: TextStyle(
+                              fontFamily: InjaTheme.fontFamilyFa,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: p.fg,
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (_phase != InjaInstallPhase.preDownloadingUpdate)
+                        IconButton(
+                          tooltip: isFa ? 'بستن' : 'Close',
+                          constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+                          padding: EdgeInsets.zero,
+                          onPressed: widget.onClose,
+                          icon: Icon(Icons.close_rounded, size: 18, color: p.fgMuted),
+                        ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: Center(
+                    child: SingleChildScrollView(
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+                        decoration: BoxDecoration(
+                          color: p.surface.withOpacity(0.95),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: p.borderStrong),
+                          boxShadow: [
+                            BoxShadow(
+                              color: p.violet.withOpacity(0.10),
+                              blurRadius: 16,
+                              offset: const Offset(0, 5),
+                            ),
+                          ],
+                        ),
+                        child: _phase == InjaInstallPhase.checkingUpdate
+                            ? Column(
+                                key: const ValueKey('phase_checking_update'),
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _buildBrandLogoBadge(p, size: 56),
+                                  const SizedBox(height: 12),
+                                  Text(
+                                    _s.t('installer_checking_update'),
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontFamily: InjaTheme.fontFamilyFa,
+                                      fontSize: 13.2,
+                                      fontWeight: FontWeight.w800,
+                                      color: p.fg,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(6),
+                                    child: LinearProgressIndicator(
+                                      minHeight: 6,
+                                      backgroundColor: p.bgSubtle,
+                                      valueColor: AlwaysStoppedAnimation<Color>(p.violet),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    '${_s.t('version_prefix')} $kInjaDeskDisplayVersion',
+                                    style: TextStyle(
+                                      fontFamily: InjaTheme.fontFamilyFa,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: p.fgMuted,
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : _phase == InjaInstallPhase.preUpdateAvailable
+                                ? Column(
+                                    key: const ValueKey('phase_pre_update_available'),
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Row(
+                                        mainAxisAlignment: MainAxisAlignment.center,
+                                        children: [
+                                          Icon(Icons.new_releases_rounded,
+                                              size: 22, color: p.violet),
+                                          const SizedBox(width: 7),
+                                          Flexible(
+                                            child: Text(
+                                              _s.t('installer_new_ver_found'),
+                                              style: TextStyle(
+                                                fontFamily: InjaTheme.fontFamilyFa,
+                                                fontSize: 13.8,
+                                                fontWeight: FontWeight.w800,
+                                                color: p.fg,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        isFa
+                                            ? 'نسخه این فایل نصبی: $kInjaDeskDisplayVersion  ←  آخرین نسخه رسمی: ${newer?.displayVersion ?? ''}'
+                                            : 'This installer: $kInjaDeskDisplayVersion  ->  Latest release: ${newer?.displayVersion ?? ''}',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontFamily: InjaTheme.fontFamilyFa,
+                                          fontSize: 12.2,
+                                          fontWeight: FontWeight.w700,
+                                          color: p.indigo,
+                                        ),
+                                      ),
+                                      if (_preDlError != null) ...[
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          _preDlError!,
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                            fontFamily: InjaTheme.fontFamilyFa,
+                                            fontSize: 11.2,
+                                            fontWeight: FontWeight.w700,
+                                            color: p.coral,
+                                          ),
+                                        ),
+                                      ],
+                                      const SizedBox(height: 14),
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: OutlinedButton(
+                                              key: const ValueKey('precheck_continue_current_btn'),
+                                              onPressed: _proceedToMainInstaller,
+                                              style: OutlinedButton.styleFrom(
+                                                padding: const EdgeInsets.symmetric(vertical: 11),
+                                                side: BorderSide(color: p.borderStrong),
+                                                shape: RoundedRectangleBorder(
+                                                  borderRadius: BorderRadius.circular(11),
+                                                ),
+                                              ),
+                                              child: Text(
+                                                _s.t('installer_continue_current'),
+                                                style: TextStyle(
+                                                  fontFamily: InjaTheme.fontFamilyFa,
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: p.fgSecondary,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: DecoratedBox(
+                                              decoration: BoxDecoration(
+                                                gradient: p.brandGradient,
+                                                borderRadius: BorderRadius.circular(11),
+                                              ),
+                                              child: ElevatedButton.icon(
+                                                key: const ValueKey('precheck_download_latest_btn'),
+                                                onPressed: _downloadAndLaunchNewerInstaller,
+                                                style: ElevatedButton.styleFrom(
+                                                  backgroundColor: Colors.transparent,
+                                                  shadowColor: Colors.transparent,
+                                                  foregroundColor: Colors.white,
+                                                  padding: const EdgeInsets.symmetric(vertical: 11),
+                                                  shape: RoundedRectangleBorder(
+                                                    borderRadius: BorderRadius.circular(11),
+                                                  ),
+                                                ),
+                                                icon: const Icon(Icons.download_rounded, size: 17),
+                                                label: Text(
+                                                  _s.t('installer_download_and_install'),
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontFamily: InjaTheme.fontFamilyFa,
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w800,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  )
+                                : Column(
+                                    key: const ValueKey('phase_pre_downloading'),
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        isFa
+                                            ? 'در حال دانلود نسخه ${newer?.displayVersion ?? ''} و اجرای خودکار...'
+                                            : 'Downloading version ${newer?.displayVersion ?? ''} and launching automatically...',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontFamily: InjaTheme.fontFamilyFa,
+                                          fontSize: 13.2,
+                                          fontWeight: FontWeight.w800,
+                                          color: p.fg,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 12),
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(7),
+                                        child: LinearProgressIndicator(
+                                          minHeight: 8,
+                                          value: _preDlTotal > 0
+                                              ? (_preDlReceived / _preDlTotal).clamp(0.0, 1.0)
+                                              : null,
+                                          backgroundColor: p.bgSubtle,
+                                          valueColor: AlwaysStoppedAnimation<Color>(p.violet),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Directionality(
+                                        textDirection: TextDirection.ltr,
+                                        child: Text(
+                                          _preDlTotal > 0
+                                              ? '$recvMb / $totalMb MB ($pct%)'
+                                              : '$recvMb MB',
+                                          style: TextStyle(
+                                            fontFamily: 'monospace',
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w800,
+                                            color: p.violet,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     const p = InjaPalette.light;
+    if (_isMiniWindowPhase) {
+      return _buildMiniCheckerWindow(p);
+    }
+
     return Directionality(
       textDirection: _s.direction,
       child: Container(
@@ -594,7 +1055,7 @@ class _InjaInstallerViewState extends State<InjaInstallerView>
 
                 const Spacer(),
 
-                // Center Glass Card switching seamlessly across Ready -> Installing -> Done
+                // Center Glass Card switching seamlessly across Ready / DowngradeBlocked -> Installing -> Done
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 560),
                   child: InjaTheme.glassCard(
@@ -649,8 +1110,128 @@ class _InjaInstallerViewState extends State<InjaInstallerView>
 
   Widget _buildPhaseContent(InjaPalette p) {
     switch (_phase) {
+      case InjaInstallPhase.checkingUpdate:
+      case InjaInstallPhase.preUpdateAvailable:
+      case InjaInstallPhase.preDownloadingUpdate:
+        return const SizedBox.shrink();
+
+      case InjaInstallPhase.downgradeBlocked:
+        return Column(
+          key: const ValueKey('phase_downgrade_blocked'),
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 78,
+              height: 78,
+              decoration: BoxDecoration(
+                color: p.amberSoft,
+                shape: BoxShape.circle,
+                border: Border.all(color: p.amber, width: 2.2),
+                boxShadow: [
+                  BoxShadow(
+                    color: p.amber.withOpacity(0.22),
+                    blurRadius: 18,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+              ),
+              child: Icon(Icons.shield_rounded, size: 42, color: p.amber),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              _s.t('installer_downgrade_title'),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontFamily: InjaTheme.fontFamilyFa,
+                fontSize: 18.5,
+                fontWeight: FontWeight.w900,
+                color: p.fg,
+              ),
+            ),
+            if (_installedVersion != null && _installedVersion!.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                decoration: BoxDecoration(
+                  color: p.bgSubtle,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: p.borderStrong),
+                ),
+                child: Text(
+                  _lang == InjaLang.fa
+                      ? 'نسخه نصب‌شده: $_installedVersion   •   نسخه این فایل نصبی: $kInjaDeskDisplayVersion'
+                      : 'Installed: $_installedVersion   •   This installer: $kInjaDeskDisplayVersion',
+                  style: TextStyle(
+                    fontFamily: InjaTheme.fontFamilyFa,
+                    fontSize: 12.2,
+                    fontWeight: FontWeight.w700,
+                    color: p.indigo,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: p.amberSoft.withOpacity(0.55),
+                borderRadius: BorderRadius.circular(15),
+                border: Border.all(color: p.amber.withOpacity(0.45)),
+              ),
+              child: Text(
+                _s.t('installer_downgrade_msg'),
+                key: const ValueKey('installer_downgrade_msg_text'),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: InjaTheme.fontFamilyFa,
+                  fontSize: 14.0,
+                  height: 1.8,
+                  fontWeight: FontWeight.w700,
+                  color: p.fg,
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              height: 50,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: p.brandGradient,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: ElevatedButton.icon(
+                  key: const ValueKey('installer_downgrade_close_btn'),
+                  onPressed: widget.onClose,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.transparent,
+                    shadowColor: Colors.transparent,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  icon: const Icon(Icons.check_circle_outline_rounded, size: 20),
+                  label: Text(
+                    _s.t('installer_downgrade_ok'),
+                    style: const TextStyle(
+                      fontFamily: InjaTheme.fontFamilyFa,
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+
       case InjaInstallPhase.ready:
       case InjaInstallPhase.error:
+        final ctaLabel = _isUpgradeMode
+            ? _s.t('installer_update_btn')
+            : _s.t('installer_install_btn');
         return Column(
           key: const ValueKey('phase_ready'),
           mainAxisSize: MainAxisSize.min,
@@ -669,7 +1250,37 @@ class _InjaInstallerViewState extends State<InjaInstallerView>
                 color: p.fgMuted,
               ),
             ),
-            const SizedBox(height: 16),
+            if (_isUpgradeMode && _installedVersion != null) ...[
+              const SizedBox(height: 10),
+              Container(
+                key: const ValueKey('installer_upgrade_badge'),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                decoration: BoxDecoration(
+                  color: p.emeraldSoft,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: p.emerald.withOpacity(0.5)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.system_update_alt_rounded, size: 15, color: p.emerald),
+                    const SizedBox(width: 6),
+                    Text(
+                      _lang == InjaLang.fa
+                          ? 'ارتقای هوشمند از نسخه $_installedVersion به نسخه $kInjaDeskDisplayVersion'
+                          : 'Smart upgrade from v$_installedVersion to v$kInjaDeskDisplayVersion',
+                      style: TextStyle(
+                        fontFamily: InjaTheme.fontFamilyFa,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: p.emerald,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 14),
             if (_errorMessage != null) ...[
               Container(
                 width: double.infinity,
@@ -723,7 +1334,7 @@ class _InjaInstallerViewState extends State<InjaInstallerView>
               ),
             ),
             const SizedBox(height: 18),
-            // Large Prominent Install & Launch CTA Button
+            // Large Prominent Install / Update CTA Button
             SizedBox(
               width: double.infinity,
               height: 52,
@@ -750,9 +1361,14 @@ class _InjaInstallerViewState extends State<InjaInstallerView>
                       borderRadius: BorderRadius.circular(16),
                     ),
                   ),
-                  icon: const Icon(Icons.bolt_rounded, size: 22),
+                  icon: Icon(
+                    _isUpgradeMode
+                        ? Icons.system_update_alt_rounded
+                        : Icons.bolt_rounded,
+                    size: 22,
+                  ),
                   label: Text(
-                    _s.t('installer_install_btn'),
+                    ctaLabel,
                     style: const TextStyle(
                       fontFamily: InjaTheme.fontFamilyFa,
                       fontSize: 16,

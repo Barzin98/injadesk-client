@@ -876,12 +876,14 @@ def build_flutter_windows(version, features, skip_portable_pack):
             exit(-1)
     portable_env = os.environ.get('INJADESK_PORTABLE', '0').strip().lower()
     is_portable = 'true' if portable_env in ('1', 'true', 'yes') else 'false'
-    display_ver = os.environ.get('INJADESK_DISPLAY_VERSION', '1').strip() or '1'
+    display_ver = os.environ.get('INJADESK_DISPLAY_VERSION', '2.0').strip() or '2.0'
+    pe_ver = os.environ.get('INJADESK_PE_VERSION', '2.0.0.0').strip() or '2.0.0.0'
     os.chdir('flutter')
     system2(
         f'flutter build windows --release '
         f'--dart-define=INJADESK_PORTABLE={is_portable} '
-        f'--dart-define=INJADESK_DISPLAY_VERSION={display_ver}'
+        f'--dart-define=INJADESK_DISPLAY_VERSION={display_ver} '
+        f'--dart-define=INJADESK_PE_VERSION={pe_ver}'
     )
     os.chdir('..')
     shutil.copy2('target/release/deps/dylib_virtual_display.dll',

@@ -9,13 +9,13 @@ const String kInjaDeskAppNameFa = 'اینجادسک';
 /// User-facing unified Display Version (`1.0`, `1.1`, `2.0`, ...) — ADR-022.
 const String kInjaDeskDisplayVersion = String.fromEnvironment(
   'INJADESK_DISPLAY_VERSION',
-  defaultValue: '1.0',
+  defaultValue: '2.0',
 );
 
-/// 4-part OS binary FileVersion (`1.0.0.0`, `1.1.0.0`, ...) — Spec §2.1.
+/// 4-part OS binary FileVersion (`1.0.0.0`, `2.0.0.0`, ...) — Spec §2.1.
 const String kInjaDeskBinaryVersion = String.fromEnvironment(
   'INJADESK_PE_VERSION',
-  defaultValue: '1.0.0.0',
+  defaultValue: '2.0.0.0',
 );
 
 /// True when compiled as Portable (no-install, no-service, no-login, ephemeral ID).

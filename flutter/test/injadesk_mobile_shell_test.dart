@@ -45,11 +45,11 @@ void main() {
       await tester.pump();
       expect(connectedId, peerId);
 
-      // Tab 1: My Device displays 2-digit grouped ID + 3-word alias
+      // Tab 1: My Device displays 2-digit grouped ID + dashed 3-word free alias
       await tester.tap(find.byKey(const ValueKey('mobile_nav_share')));
       await tester.pumpAndSettle();
       expect(find.text(formatGroupedNumericId(myId)), findsOneWidget);
-      expect(find.text('سیب دریا باران'), findsOneWidget);
+      expect(find.text('سیب - دریا - باران'), findsOneWidget);
 
       // Tab 3: Unified Settings renders cleanly on phone viewport
       await tester.tap(find.byKey(const ValueKey('mobile_nav_settings')));

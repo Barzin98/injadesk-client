@@ -112,6 +112,63 @@ class InjaStrings {
     // Settings (Spec §8)
     'settings_title': 'تنظیمات',
     'settings_advanced': 'تنظیمات پیشرفته',
+
+    // v2.0 Quick Share Modal
+    'quick_share_btn': 'اشتراک‌گذاری سریع',
+    'quick_share_title': 'اشتراک‌گذاری سریع اطلاعات اتصال',
+    'quick_share_qr_hint': 'اسکن با اپلیکیشن اینجادسک (شامل کد عددی، عبارت و رمز)',
+    'quick_share_email_btn': 'ارسال توسط ایمیل',
+    'quick_share_email_sub': 'شامل QR کد + شناسه + عبارت + رمز',
+    'quick_share_sms_btn': 'ارسال توسط پیامک',
+    'quick_share_sms_sub': 'شامل شناسه عددی + عبارت + رمز',
+    'quick_share_copy_all': 'کپی یکجا',
+    'quick_share_send_now': 'ارسال امن',
+    'quick_share_email_hint': 'نشانی ایمیل گیرنده (مثلاً friend@gmail.com)',
+    'quick_share_sms_hint': 'شماره همراه گیرنده (مثلاً 09123456789)',
+    'quick_share_login_required': 'برای ارسال از طریق ایمیل یا پیامک ابتدا وارد حساب کاربری شوید.',
+
+    // v2.0 Timed Password Lock
+    'pw_lock_title': 'قفل زمان‌دار رمز موقت',
+    'pw_lock_toggle': 'قفل کردن رمز موقت (ثابت ماندن تا پایان زمان انتخابی)',
+    'pw_lock_duration_label': 'مدت زمان قفل رمز:',
+    'pw_lock_apply': 'اعمال قفل',
+    'pw_lock_unlock': 'باز کردن قفل و ذخیره',
+    'pw_lock_applied_notice':
+        'رمز موقت شما با موفقیت قفل شد و تا پایان زمان تعیین‌شده تغییر نخواهد کرد (پس از اتمام زمان، به‌صورت خودکار ریست و تغییر می‌کند). برای غیرفعال کردن قفل در هر زمان، کافیست مجدداً وارد همین بخش «قفل رمز» شوید و تیک قفل را بردارید.',
+    'pw_lock_disabled_refresh': 'رمز موقت قفل است؛ برای تغییر ابتدا قفل را باز کنید',
+    'pw_lock_tooltip': 'قفل زمان‌دار رمز موقت',
+    'unit_minute': 'دقیقه',
+    'unit_hour': 'ساعت',
+    'unit_day': 'روز',
+    'unit_week': 'هفته',
+    'unit_month': 'ماه',
+    'unit_year': 'سال',
+
+    // v2.0 Target Card
+    'paste_clipboard_tooltip': 'جایگذاری از کلیپ‌بورد',
+    'p2p_secure_badge': 'اتصال P2P امن',
+
+    // v2.0 Smart Installer & Pre-Install Update Checker
+    'installer_update_btn': 'آپدیت به ورژن جدید',
+    'installer_downgrade_title': 'نسخه جدیدتری روی سیستم نصب است',
+    'installer_downgrade_msg':
+        'کاربر گرامی، هم‌اکنون روی سیستم شما ورژن بالاتری از برنامه نصب می‌باشد، پیشنهاد می‌گردد که از همین ورژن استفاده نمایید، ولی چنانچه تمایل به نصب ورژن قدیمی را دارید، ابتدا برنامه قبلی را حذف و سپس ورژن قدیمی را نصب نمایید',
+    'installer_downgrade_ok': 'تایید و بستن',
+    'installer_checking_update': 'در حال بررسی آخرین نسخه از سرورهای اینجادسک...',
+    'installer_new_ver_found': 'نسخه جدیدتری از اینجادسک منتشر شده است',
+    'installer_download_and_install': 'دانلود و نصب نسخه جدید',
+    'installer_continue_current': 'ادامه نصب همین نسخه',
+
+    // v2.0 In-App Auto-Updater & System Tray Popup
+    'updater_dialog_title': 'نسخه جدید اینجادسک منتشر شد',
+    'updater_changes_header': 'فهرست تغییرات و بهبودها:',
+    'updater_auto_btn': 'دانلود و نصب اتوماتیک',
+    'updater_later_btn': 'بعداً',
+    'updater_downloading': 'در حال دانلود نسخه جدید...',
+    'updater_verifying': 'در حال تایید سلامت و امضای فایل...',
+    'updater_launching': 'در حال اجرای نصب خودکار و راه‌اندازی مجدد...',
+    'updater_tray_title': 'آپدیت جدید اینجادسک آماده است',
+    'updater_tray_body': 'نسخه جدید منتشر شده است؛ برای مشاهده تغییرات و نصب خودکار پنجره اینجادسک را باز کنید.',
   };
 
   static const Map<String, String> _en = {
@@ -206,5 +263,63 @@ class InjaStrings {
     // Settings
     'settings_title': 'Settings',
     'settings_advanced': 'Advanced Settings',
+
+    // v2.0 Quick Share Modal
+    'quick_share_btn': 'Quick Share',
+    'quick_share_title': 'Quick Share Connection Details',
+    'quick_share_qr_hint': 'Scan with inJaDesk (encodes ID, phrase & password)',
+    'quick_share_email_btn': 'Send via Email',
+    'quick_share_email_sub': 'Includes QR code + ID + Phrase + Password',
+    'quick_share_sms_btn': 'Send via SMS',
+    'quick_share_sms_sub': 'Includes ID + Phrase + Password only',
+    'quick_share_copy_all': 'Copy All',
+    'quick_share_send_now': 'Send Securely',
+    'quick_share_email_hint': 'Recipient email (e.g. friend@gmail.com)',
+    'quick_share_sms_hint': 'Recipient mobile (e.g. 09123456789)',
+    'quick_share_login_required': 'Please sign in first to send invitations via Email or SMS.',
+
+    // v2.0 Timed Password Lock
+    'pw_lock_title': 'Timed Password Lock',
+    'pw_lock_toggle': 'Lock temporary password until selected time expires',
+    'pw_lock_duration_label': 'Lock duration:',
+    'pw_lock_apply': 'Apply Lock',
+    'pw_lock_unlock': 'Unlock & Save',
+    'pw_lock_applied_notice':
+        'Your temporary password is now locked and will remain fixed until the timer expires (after which it automatically resets). To unlock anytime, reopen Password Lock and uncheck the lock option.',
+    'pw_lock_disabled_refresh': 'Password is locked — unlock it first to regenerate',
+    'pw_lock_tooltip': 'Timed Password Lock',
+    'unit_minute': 'Minute(s)',
+    'unit_hour': 'Hour(s)',
+    'unit_day': 'Day(s)',
+    'unit_week': 'Week(s)',
+    'unit_month': 'Month(s)',
+    'unit_year': 'Year(s)',
+
+    // v2.0 Target Card
+    'paste_clipboard_tooltip': 'Paste from Clipboard',
+    'p2p_secure_badge': 'Secure P2P',
+
+    // v2.0 Smart Installer & Pre-Install Update Checker
+    'installer_update_btn': 'Update to New Version',
+    'installer_downgrade_title': 'A Newer Version Is Already Installed',
+    'installer_downgrade_msg':
+        'Dear user, a newer version of inJaDesk is already installed on your system. We recommend keeping the newer version. If you still prefer installing an older version, please uninstall the existing version first and then run this installer.',
+    'installer_downgrade_ok': 'OK & Close',
+    'installer_checking_update': 'Checking inJaDesk servers for the latest version...',
+    'installer_new_ver_found': 'A newer version of inJaDesk is available',
+    'installer_download_and_install': 'Download & Install Latest',
+    'installer_continue_current': 'Continue with This Version',
+
+    // v2.0 In-App Auto-Updater & System Tray Popup
+    'updater_dialog_title': 'New inJaDesk Update Available',
+    'updater_changes_header': 'What’s New & Improvements:',
+    'updater_auto_btn': 'Download & Install Automatically',
+    'updater_later_btn': 'Later',
+    'updater_downloading': 'Downloading new version...',
+    'updater_verifying': 'Verifying package integrity...',
+    'updater_launching': 'Launching automatic upgrade & restart...',
+    'updater_tray_title': 'inJaDesk Update Available',
+    'updater_tray_body': 'A new version is ready. Open inJaDesk to view changes and install automatically.',
   };
 }
+
