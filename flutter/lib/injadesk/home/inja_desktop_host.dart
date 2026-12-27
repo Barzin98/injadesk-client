@@ -255,6 +255,19 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
       if (allocated != null && isValidRawNumericId(allocated.numericId)) {
         _serverIdAllocated = true;
         final targetId = normalizeNumericId(allocated.numericId);
+        // Keep Windows DPAPI vault synchronized when the server upgrades or rotates the 3-word alias.
+        if (!_controller.isPortable &&
+            _controller.isLoggedIn &&
+            _controller.accessToken != null &&
+            allocated.aliasPhraseFa != null &&
+            allocated.aliasPhraseFa!.isNotEmpty) {
+          unawaited(_vault.saveSession(InjaAuthSession(
+            accessToken: _controller.accessToken!,
+            userName: _controller.userName ?? '',
+            userEmail: _controller.userEmail ?? '',
+            aliasPhraseFa: allocated.aliasPhraseFa,
+          )));
+        }
         try {
           final currentRustId = normalizeNumericId(await bind.mainGetMyId());
           if (currentRustId != targetId) {
