@@ -765,7 +765,7 @@ class _InjaMainWindowState extends State<InjaMainWindow>
 
     return Container(
       key: const ValueKey('my_identity_card_v2'),
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
       decoration: BoxDecoration(
         gradient: cardBgGradient,
         borderRadius: BorderRadius.circular(20),
@@ -821,7 +821,7 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                   borderRadius: BorderRadius.circular(10),
                   onTap: isGenerating ? null : () => _openQuickShareDialog(context),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
@@ -868,7 +868,7 @@ class _InjaMainWindowState extends State<InjaMainWindow>
               children: [
                 // 10-Digit ID Band
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
+                  padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
                   child: Row(
                     children: [
                       Container(
@@ -909,11 +909,13 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                                       child: Text(
                                         s.t('generating_id'),
                                         key: const ValueKey('my_id_value'),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                         textDirection: s.direction,
                                         textAlign: isFa ? TextAlign.right : TextAlign.left,
                                         style: TextStyle(
                                           fontFamily: InjaTheme.fontFamilyFa,
-                                          fontSize: 13.5,
+                                          fontSize: 13,
                                           fontWeight: FontWeight.w700,
                                           color: p.indigo,
                                         ),
@@ -956,6 +958,7 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                         constraints: const BoxConstraints.tightFor(width: 30, height: 30),
                         padding: EdgeInsets.zero,
                         style: IconButton.styleFrom(
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           backgroundColor: badgeBg,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(8),
@@ -972,7 +975,7 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                 // 3-Word Persian Phrase Band (+2 sizes larger, dashed in free tier) OR Guest login prompt
                 if (visibleAlias != null && visibleAlias.isNotEmpty)
                   Container(
-                    padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
+                    padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
                     decoration: BoxDecoration(
                       color: isDark
                           ? p.violet.withOpacity(0.10)
@@ -1031,6 +1034,7 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                           constraints: const BoxConstraints.tightFor(width: 30, height: 30),
                           padding: EdgeInsets.zero,
                           style: IconButton.styleFrom(
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             backgroundColor: p.violetSoft,
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(8),
@@ -1050,7 +1054,7 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                     onTap: c.isPortable ? null : widget.onOpenLoginModal,
                     child: Container(
                       width: double.infinity,
-                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
                       decoration: BoxDecoration(
                         color: isDark ? const Color(0xFF131D36) : const Color(0xFFF6F8FE),
                         borderRadius: const BorderRadius.vertical(
@@ -1073,6 +1077,7 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                                       ? 'حالت پرتابل: شناسه موقت بدون عبارت کلمه‌ای'
                                       : 'Portable mode: ephemeral ID only')
                                   : s.t('login_to_view_alias'),
+                              maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 fontFamily: InjaTheme.fontFamilyFa,
@@ -1092,7 +1097,7 @@ class _InjaMainWindowState extends State<InjaMainWindow>
 
           // Matching White Password Strip with Timed Password Lock + Lock-Aware Refresh + Copy
           Container(
-            padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
+            padding: const EdgeInsets.fromLTRB(10, 5, 8, 5),
             decoration: BoxDecoration(
               color: wellBg,
               borderRadius: BorderRadius.circular(13),
@@ -1150,6 +1155,7 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                   constraints: const BoxConstraints.tightFor(width: 30, height: 30),
                   padding: EdgeInsets.zero,
                   style: IconButton.styleFrom(
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     backgroundColor: pwLocked ? p.amberSoft : badgeBg,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
@@ -1170,6 +1176,7 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                   constraints: const BoxConstraints.tightFor(width: 30, height: 30),
                   padding: EdgeInsets.zero,
                   style: IconButton.styleFrom(
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     backgroundColor: pwLocked ? p.bgSubtle : badgeBg,
                     disabledBackgroundColor: p.bgSubtle.withOpacity(0.55),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
@@ -1192,6 +1199,7 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                   constraints: const BoxConstraints.tightFor(width: 30, height: 30),
                   padding: EdgeInsets.zero,
                   style: IconButton.styleFrom(
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     backgroundColor: badgeBg,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),

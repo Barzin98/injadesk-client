@@ -1121,37 +1121,37 @@ class _InjaInstallerViewState extends State<InjaInstallerView>
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 78,
-              height: 78,
+              width: 62,
+              height: 62,
               decoration: BoxDecoration(
                 color: p.amberSoft,
                 shape: BoxShape.circle,
-                border: Border.all(color: p.amber, width: 2.2),
+                border: Border.all(color: p.amber, width: 2.0),
                 boxShadow: [
                   BoxShadow(
                     color: p.amber.withOpacity(0.22),
-                    blurRadius: 18,
-                    offset: const Offset(0, 6),
+                    blurRadius: 16,
+                    offset: const Offset(0, 5),
                   ),
                 ],
               ),
-              child: Icon(Icons.shield_rounded, size: 42, color: p.amber),
+              child: Icon(Icons.shield_rounded, size: 34, color: p.amber),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
             Text(
               _s.t('installer_downgrade_title'),
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontFamily: InjaTheme.fontFamilyFa,
-                fontSize: 18.5,
+                fontSize: 17.5,
                 fontWeight: FontWeight.w900,
                 color: p.fg,
               ),
             ),
             if (_installedVersion != null && _installedVersion!.isNotEmpty) ...[
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
                 decoration: BoxDecoration(
                   color: p.bgSubtle,
                   borderRadius: BorderRadius.circular(10),
@@ -1163,20 +1163,20 @@ class _InjaInstallerViewState extends State<InjaInstallerView>
                       : 'Installed: $_installedVersion   •   This installer: $kInjaDeskDisplayVersion',
                   style: TextStyle(
                     fontFamily: InjaTheme.fontFamilyFa,
-                    fontSize: 12.2,
+                    fontSize: 12,
                     fontWeight: FontWeight.w700,
                     color: p.indigo,
                   ),
                 ),
               ),
             ],
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               decoration: BoxDecoration(
                 color: p.amberSoft.withOpacity(0.55),
-                borderRadius: BorderRadius.circular(15),
+                borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: p.amber.withOpacity(0.45)),
               ),
               child: Text(
@@ -1185,21 +1185,21 @@ class _InjaInstallerViewState extends State<InjaInstallerView>
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontFamily: InjaTheme.fontFamilyFa,
-                  fontSize: 14.0,
-                  height: 1.8,
+                  fontSize: 13.5,
+                  height: 1.65,
                   fontWeight: FontWeight.w700,
                   color: p.fg,
                 ),
               ),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
             SizedBox(
               width: double.infinity,
-              height: 50,
+              height: 46,
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: p.brandGradient,
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(13),
                 ),
                 child: ElevatedButton.icon(
                   key: const ValueKey('installer_downgrade_close_btn'),
@@ -1209,15 +1209,15 @@ class _InjaInstallerViewState extends State<InjaInstallerView>
                     shadowColor: Colors.transparent,
                     foregroundColor: Colors.white,
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(13),
                     ),
                   ),
-                  icon: const Icon(Icons.check_circle_outline_rounded, size: 20),
+                  icon: const Icon(Icons.check_circle_outline_rounded, size: 19),
                   label: Text(
                     _s.t('installer_downgrade_ok'),
                     style: const TextStyle(
                       fontFamily: InjaTheme.fontFamilyFa,
-                      fontSize: 15.5,
+                      fontSize: 15,
                       fontWeight: FontWeight.w800,
                     ),
                   ),
