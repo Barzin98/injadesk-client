@@ -217,6 +217,44 @@ class InjaTheme {
           borderSide: BorderSide(color: p.violet, width: 1.6),
         ),
       ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return p.fgMuted.withOpacity(0.45);
+          }
+          if (states.contains(WidgetState.selected)) {
+            return Colors.white;
+          }
+          return brightness == Brightness.dark
+              ? const Color(0xFFF1F5F9)
+              : Colors.white;
+        }),
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return p.border.withOpacity(0.5);
+          }
+          if (states.contains(WidgetState.selected)) {
+            return p.violet;
+          }
+          return brightness == Brightness.dark
+              ? const Color(0xFF334155)
+              : const Color(0xFFCBD5E1);
+        }),
+        trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return p.border.withOpacity(0.6);
+          }
+          if (states.contains(WidgetState.selected)) {
+            return Colors.transparent;
+          }
+          return brightness == Brightness.dark
+              ? const Color(0xFF64748B)
+              : const Color(0xFF94A3B8);
+        }),
+        trackOutlineWidth: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected) ? 0.0 : 1.4,
+        ),
+      ),
       textTheme: TextTheme(
         headlineSmall: TextStyle(color: p.fg, fontWeight: FontWeight.w700),
         titleMedium: TextStyle(color: p.fg, fontWeight: FontWeight.w600),

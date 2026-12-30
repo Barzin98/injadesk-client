@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_hbb/injadesk/features.dart';
 import 'package:flutter_hbb/injadesk/i18n/inja_strings.dart';
 import 'package:flutter_hbb/injadesk/services/inja_api_service.dart';
 import 'package:flutter_hbb/injadesk/settings/inja_settings_view.dart';
@@ -251,7 +252,11 @@ class _InjaMainWindowState extends State<InjaMainWindow>
   Future<void> _pasteTargetFromClipboard(BuildContext context) async {
     try {
       final data = await Clipboard.getData(Clipboard.kTextPlain);
-      final pasted = data?.text?.trim() ?? '';
+      final raw = data?.text?.trim() ?? '';
+      if (raw.isEmpty) return;
+      final pasted = InjaFeatures.phraseAliasEnabled
+          ? raw
+          : formatCappedTenDigitPairs(raw);
       if (pasted.isEmpty) return;
       _targetCtrl.text = pasted;
       _targetCtrl.selection = TextSelection.collapsed(offset: pasted.length);
@@ -850,45 +855,76 @@ class _InjaMainWindowState extends State<InjaMainWindow>
             ],
           ),
 
-          // Unified White Identity Box: (top) 10-digit ID  +  (bottom) +2 larger dashed 3-word phrase
-          Container(
-            decoration: BoxDecoration(
-              color: wellBg,
-              borderRadius: BorderRadius.circular(15),
-              border: Border.all(color: wellBorder, width: 1.15),
-              boxShadow: [
-                BoxShadow(
-                  color: p.indigo.withOpacity(isDark ? 0.12 : 0.05),
-                  blurRadius: 10,
-                  offset: const Offset(0, 3),
-                ),
-              ],
-            ),
-            child: Column(
-              children: [
-                // 10-Digit ID Band
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
-                  child: Row(
+          // Identity Box:
+          // - v2.1 suspended mode (Approved Design #1 — Hero Glass Dual-Band, 10-digit ID only)
+          // - Future re-enabled mode (SUSPENDED_PHRASE_ALIAS): 10-digit ID + 3-word Persian phrase
+          if (!InjaFeatures.phraseAliasEnabled)
+            Container(
+              key: const ValueKey('my_id_design_1_well'),
+              padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
+              decoration: BoxDecoration(
+                color: wellBg,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: wellBorder, width: 1.2),
+                boxShadow: [
+                  BoxShadow(
+                    color: p.indigo.withOpacity(isDark ? 0.14 : 0.06),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: badgeBg,
-                          borderRadius: BorderRadius.circular(7),
-                          border: Border.all(color: badgeBorder),
-                        ),
-                        child: Text(
-                          isFa ? 'کد ۱۰ رقمی' : '10-Digit ID',
-                          style: TextStyle(
-                            fontFamily: InjaTheme.fontFamilyFa,
-                            fontSize: 10.2,
-                            fontWeight: FontWeight.w800,
-                            color: p.indigo,
+                      Flexible(
+                        flex: 0,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: badgeBg,
+                            borderRadius: BorderRadius.circular(7),
+                            border: Border.all(color: badgeBorder),
+                          ),
+                          child: Text(
+                            isFa ? 'کد ۱۰ رقمی اتصال' : '10-Digit ID',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: InjaTheme.fontFamilyFa,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: p.indigo,
+                            ),
                           ),
                         ),
                       ),
                       const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          c.isPortable
+                              ? (isFa ? 'شناسه موقت پرتابل' : 'Ephemeral Portable')
+                              : (c.serviceReady
+                                  ? (isFa ? 'آماده دریافت ریموت' : 'Ready for remote')
+                                  : (isFa ? 'در حال آماده‌سازی...' : 'Preparing...')),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.end,
+                          style: TextStyle(
+                            fontFamily: InjaTheme.fontFamilyFa,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: p.fgMuted,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
                       Expanded(
                         child: isGenerating
                             ? Align(
@@ -897,14 +933,14 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     SizedBox(
-                                      width: 13,
-                                      height: 13,
+                                      width: 14,
+                                      height: 14,
                                       child: CircularProgressIndicator(
                                         strokeWidth: 2,
                                         color: p.indigo,
                                       ),
                                     ),
-                                    const SizedBox(width: 7),
+                                    const SizedBox(width: 8),
                                     Flexible(
                                       child: Text(
                                         s.t('generating_id'),
@@ -915,7 +951,7 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                                         textAlign: isFa ? TextAlign.right : TextAlign.left,
                                         style: TextStyle(
                                           fontFamily: InjaTheme.fontFamilyFa,
-                                          fontSize: 13,
+                                          fontSize: 13.5,
                                           fontWeight: FontWeight.w700,
                                           color: p.indigo,
                                         ),
@@ -934,8 +970,8 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                                       key: const ValueKey('my_id_value'),
                                       style: TextStyle(
                                         fontFamily: 'monospace',
-                                        fontSize: 23.5,
-                                        letterSpacing: 1.0,
+                                        fontSize: 25.5,
+                                        letterSpacing: 1.4,
                                         fontWeight: FontWeight.w900,
                                         color: p.fg,
                                       ),
@@ -944,156 +980,296 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                                 ),
                               ),
                       ),
-                      const SizedBox(width: 4),
-                      IconButton(
-                        key: const ValueKey('copy_my_id_btn'),
-                        tooltip: s.t('copy_code'),
-                        onPressed: isGenerating
-                            ? null
-                            : () => _copyWithSnack(
-                                  context,
-                                  formattedId,
-                                  isFa ? 'کد ۱۰ رقمی کپی شد' : '10-digit ID copied',
+                      const SizedBox(width: 8),
+                      Material(
+                        color: badgeBg,
+                        borderRadius: BorderRadius.circular(10),
+                        child: InkWell(
+                          key: const ValueKey('copy_my_id_btn'),
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: isGenerating
+                              ? null
+                              : () => _copyWithSnack(
+                                    context,
+                                    formattedId,
+                                    isFa ? 'کد ۱۰ رقمی کپی شد' : '10-digit ID copied',
+                                  ),
+                          child: Container(
+                            height: 36,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: badgeBorder),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.copy_rounded, size: 15.5, color: p.indigo),
+                                const SizedBox(width: 5),
+                                Text(
+                                  isFa ? 'کپی' : 'Copy',
+                                  style: TextStyle(
+                                    fontFamily: InjaTheme.fontFamilyFa,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: p.indigo,
+                                  ),
                                 ),
-                        constraints: const BoxConstraints.tightFor(width: 30, height: 30),
-                        padding: EdgeInsets.zero,
-                        style: IconButton.styleFrom(
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          backgroundColor: badgeBg,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8),
+                              ],
+                            ),
                           ),
                         ),
-                        icon: Icon(Icons.copy_rounded, size: 15.5, color: p.indigo),
                       ),
                     ],
                   ),
-                ),
-
-                Container(height: 1, color: dividerColor),
-
-                // 3-Word Persian Phrase Band (+2 sizes larger, dashed in free tier) OR Guest login prompt
-                if (visibleAlias != null && visibleAlias.isNotEmpty)
-                  Container(
+                ],
+              ),
+            )
+          else
+            // SUSPENDED_PHRASE_ALIAS: Unified White Identity Box (10-digit ID + 3-word phrase)
+            Container(
+              decoration: BoxDecoration(
+                color: wellBg,
+                borderRadius: BorderRadius.circular(15),
+                border: Border.all(color: wellBorder, width: 1.15),
+                boxShadow: [
+                  BoxShadow(
+                    color: p.indigo.withOpacity(isDark ? 0.12 : 0.05),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: Column(
+                children: [
+                  // 10-Digit ID Band
+                  Padding(
                     padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
-                    decoration: BoxDecoration(
-                      color: isDark
-                          ? p.violet.withOpacity(0.10)
-                          : const Color(0xFFF6F2FF),
-                      borderRadius: const BorderRadius.vertical(
-                        bottom: Radius.circular(14),
-                      ),
-                    ),
                     child: Row(
                       children: [
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                           decoration: BoxDecoration(
-                            color: p.violetSoft,
+                            color: badgeBg,
                             borderRadius: BorderRadius.circular(7),
-                            border: Border.all(color: p.violet.withOpacity(0.32)),
+                            border: Border.all(color: badgeBorder),
                           ),
                           child: Text(
-                            isFa ? 'عبارت فارسی' : 'Phrase',
+                            isFa ? 'کد ۱۰ رقمی' : '10-Digit ID',
                             style: TextStyle(
                               fontFamily: InjaTheme.fontFamilyFa,
                               fontSize: 10.2,
                               fontWeight: FontWeight.w800,
-                              color: p.violet,
+                              color: p.indigo,
                             ),
                           ),
                         ),
                         const SizedBox(width: 8),
                         Expanded(
-                          child: Center(
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: SelectableText(
-                                visibleAlias,
-                                key: const ValueKey('my_alias_value'),
-                                textDirection: TextDirection.rtl,
-                                style: TextStyle(
-                                  fontFamily: InjaTheme.fontFamilyFa,
-                                  fontSize: 17.5,
-                                  fontWeight: FontWeight.w900,
-                                  color: p.violet,
+                          child: isGenerating
+                              ? Align(
+                                  alignment: isFa ? Alignment.centerRight : Alignment.centerLeft,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      SizedBox(
+                                        width: 13,
+                                        height: 13,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: p.indigo,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 7),
+                                      Flexible(
+                                        child: Text(
+                                          s.t('generating_id'),
+                                          key: const ValueKey('my_id_value'),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          textDirection: s.direction,
+                                          textAlign: isFa ? TextAlign.right : TextAlign.left,
+                                          style: TextStyle(
+                                            fontFamily: InjaTheme.fontFamilyFa,
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                            color: p.indigo,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              : Center(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Directionality(
+                                      textDirection: TextDirection.ltr,
+                                      child: SelectableText(
+                                        formattedId,
+                                        key: const ValueKey('my_id_value'),
+                                        style: TextStyle(
+                                          fontFamily: 'monospace',
+                                          fontSize: 23.5,
+                                          letterSpacing: 1.0,
+                                          fontWeight: FontWeight.w900,
+                                          color: p.fg,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            ),
-                          ),
                         ),
                         const SizedBox(width: 4),
                         IconButton(
-                          key: const ValueKey('copy_my_alias_btn'),
-                          tooltip: s.t('copy_alias'),
-                          onPressed: () => _copyWithSnack(
-                            context,
-                            visibleAlias,
-                            isFa ? 'عبارت سه‌کلمه‌ای کپی شد' : '3-word phrase copied',
-                          ),
+                          key: const ValueKey('copy_my_id_btn'),
+                          tooltip: s.t('copy_code'),
+                          onPressed: isGenerating
+                              ? null
+                              : () => _copyWithSnack(
+                                    context,
+                                    formattedId,
+                                    isFa ? 'کد ۱۰ رقمی کپی شد' : '10-digit ID copied',
+                                  ),
                           constraints: const BoxConstraints.tightFor(width: 30, height: 30),
                           padding: EdgeInsets.zero,
                           style: IconButton.styleFrom(
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            backgroundColor: p.violetSoft,
+                            backgroundColor: badgeBg,
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(8),
                             ),
                           ),
-                          icon: Icon(Icons.copy_all_rounded, size: 16, color: p.violet),
+                          icon: Icon(Icons.copy_rounded, size: 15.5, color: p.indigo),
                         ),
                       ],
                     ),
-                  )
-                else
-                  InkWell(
-                    key: const ValueKey('guest_alias_login_prompt'),
-                    borderRadius: const BorderRadius.vertical(
-                      bottom: Radius.circular(14),
-                    ),
-                    onTap: c.isPortable ? null : widget.onOpenLoginModal,
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                  ),
+
+                  Container(height: 1, color: dividerColor),
+
+                  // 3-Word Persian Phrase Band (+2 sizes larger, dashed in free tier) OR Guest login prompt
+                  if (visibleAlias != null && visibleAlias.isNotEmpty)
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
                       decoration: BoxDecoration(
-                        color: isDark ? const Color(0xFF131D36) : const Color(0xFFF6F8FE),
+                        color: isDark
+                            ? p.violet.withOpacity(0.10)
+                            : const Color(0xFFF6F2FF),
                         borderRadius: const BorderRadius.vertical(
                           bottom: Radius.circular(14),
                         ),
                       ),
                       child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(
-                            Icons.lock_outline_rounded,
-                            size: 15,
-                            color: c.isPortable ? p.fgMuted : p.indigo,
-                          ),
-                          const SizedBox(width: 6),
-                          Flexible(
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: p.violetSoft,
+                              borderRadius: BorderRadius.circular(7),
+                              border: Border.all(color: p.violet.withOpacity(0.32)),
+                            ),
                             child: Text(
-                              c.isPortable
-                                  ? (isFa
-                                      ? 'حالت پرتابل: شناسه موقت بدون عبارت کلمه‌ای'
-                                      : 'Portable mode: ephemeral ID only')
-                                  : s.t('login_to_view_alias'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                              isFa ? 'عبارت فارسی' : 'Phrase',
                               style: TextStyle(
                                 fontFamily: InjaTheme.fontFamilyFa,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: c.isPortable ? p.fgMuted : p.indigo,
+                                fontSize: 10.2,
+                                fontWeight: FontWeight.w800,
+                                color: p.violet,
                               ),
                             ),
                           ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Center(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: SelectableText(
+                                  visibleAlias,
+                                  key: const ValueKey('my_alias_value'),
+                                  textDirection: TextDirection.rtl,
+                                  style: TextStyle(
+                                    fontFamily: InjaTheme.fontFamilyFa,
+                                    fontSize: 17.5,
+                                    fontWeight: FontWeight.w900,
+                                    color: p.violet,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          IconButton(
+                            key: const ValueKey('copy_my_alias_btn'),
+                            tooltip: s.t('copy_alias'),
+                            onPressed: () => _copyWithSnack(
+                              context,
+                              visibleAlias,
+                              isFa ? 'عبارت سه‌کلمه‌ای کپی شد' : '3-word phrase copied',
+                            ),
+                            constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+                            padding: EdgeInsets.zero,
+                            style: IconButton.styleFrom(
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              backgroundColor: p.violetSoft,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                            icon: Icon(Icons.copy_all_rounded, size: 16, color: p.violet),
+                          ),
                         ],
                       ),
+                    )
+                  else
+                    InkWell(
+                      key: const ValueKey('guest_alias_login_prompt'),
+                      borderRadius: const BorderRadius.vertical(
+                        bottom: Radius.circular(14),
+                      ),
+                      onTap: c.isPortable ? null : widget.onOpenLoginModal,
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: isDark ? const Color(0xFF131D36) : const Color(0xFFF6F8FE),
+                          borderRadius: const BorderRadius.vertical(
+                            bottom: Radius.circular(14),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.lock_outline_rounded,
+                              size: 15,
+                              color: c.isPortable ? p.fgMuted : p.indigo,
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                c.isPortable
+                                    ? (isFa
+                                        ? 'حالت پرتابل: شناسه موقت بدون عبارت کلمه‌ای'
+                                        : 'Portable mode: ephemeral ID only')
+                                    : s.t('login_to_view_alias'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontFamily: InjaTheme.fontFamilyFa,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: c.isPortable ? p.fgMuted : p.indigo,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
-          ),
 
           // Matching White Password Strip with Timed Password Lock + Lock-Aware Refresh + Copy
           Container(
@@ -1213,19 +1389,21 @@ class _InjaMainWindowState extends State<InjaMainWindow>
     );
   }
 
-  /// Target Connection Box — Approved Design #1 (v2.0):
-  /// - Contrasting harmonious Sky-Cyan / Ocean-Blue palette complementing Right Card's Violet-Indigo
-  /// - Gradient rocket squircle header + live dual status badge
-  /// - Integrated White Command Capsule: large input + Paste from Clipboard + Cyan-Blue gradient Connect CTA
-  /// - Bottom guidance hint + Secure P2P badge
+  /// Target Connection Box — v2.1 Redesigned Layout:
+  /// - Clean Sky-Cyan / Ocean-Blue header (without ticks at top)
+  /// - Higher White Command Capsule with strict 10-digit LTR left-aligned pair-grouped input (`36 12 48 75 70`)
+  /// - Two dedicated status rows directly below the input box:
+  ///   Row 1: "صحت سنجی کد" (? gray) -> "کد معتبر است" (green check) / "کد صحیح نمیباشد" (red cross)
+  ///   Row 2: Online / Offline status of remote user with dedicated icon & emoji
+  /// - Bottom hint / P2P badge removed for clean visual focus
   Widget _buildTargetConnectCard(BuildContext context, InjaPalette p, InjaStrings s) {
     final v = c.target;
     final isFa = c.lang == InjaLang.fa;
     final isDark = c.isDark;
-    final inputDir = detectSmartInputDirection(
-      _targetCtrl.text,
-      defaultIsRtl: isFa,
-    );
+    final phraseMode = InjaFeatures.phraseAliasEnabled;
+    final inputDir = phraseMode
+        ? detectSmartInputDirection(_targetCtrl.text, defaultIsRtl: isFa)
+        : TextDirection.ltr;
 
     final skyGradient = isDark
         ? const LinearGradient(
@@ -1247,9 +1425,16 @@ class _InjaMainWindowState extends State<InjaMainWindow>
       colors: [Color(0xFF06B6D4), Color(0xFF2563EB)],
     );
 
+    final isCodeInvalid = v.kind == TargetInputKind.numericInvalid;
+    final capsuleStrokeColor = v.tick1ValidStructure
+        ? p.emerald.withOpacity(0.75)
+        : isCodeInvalid
+            ? p.coral.withOpacity(0.75)
+            : capsuleBorder;
+
     return Container(
       key: const ValueKey('target_connect_card_v2'),
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       decoration: BoxDecoration(
         gradient: skyGradient,
         borderRadius: BorderRadius.circular(20),
@@ -1264,17 +1449,16 @@ class _InjaMainWindowState extends State<InjaMainWindow>
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          // Header: Cyan-Blue Rocket Squircle + Bold Title + Dual Status Pill
+          // Header: Cyan-Blue Rocket Squircle + Bold Title
           Row(
             children: [
               Container(
-                width: 38,
-                height: 38,
+                width: 34,
+                height: 34,
                 decoration: BoxDecoration(
                   gradient: ctaGradient,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(11),
                   boxShadow: [
                     BoxShadow(
                       color: const Color(0xFF06B6D4).withOpacity(0.32),
@@ -1285,7 +1469,7 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                 ),
                 child: const Icon(
                   Icons.rocket_launch_rounded,
-                  size: 21,
+                  size: 19,
                   color: Colors.white,
                 ),
               ),
@@ -1296,27 +1480,24 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontFamily: InjaTheme.fontFamilyFa,
-                    fontSize: 17.5,
+                    fontSize: 16.5,
                     fontWeight: FontWeight.w900,
                     color: p.fg,
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
-              _buildDualCheckmarks(p, s, v),
             ],
           ),
 
-          // Integrated White Command Capsule: Input + Paste from Clipboard + Connect CTA
+          const SizedBox(height: 12),
+
+          // Higher Integrated White Command Capsule: Fixed 10-Digit LTR Input + Clear + Paste + Connect CTA
           Container(
-            padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+            padding: const EdgeInsets.fromLTRB(7, 5, 7, 5),
             decoration: BoxDecoration(
               color: capsuleBg,
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: v.tick1ValidStructure ? p.emerald.withOpacity(0.7) : capsuleBorder,
-                width: 1.4,
-              ),
+              border: Border.all(color: capsuleStrokeColor, width: 1.5),
               boxShadow: [
                 BoxShadow(
                   color: const Color(0xFF0284C7).withOpacity(isDark ? 0.16 : 0.08),
@@ -1329,56 +1510,135 @@ class _InjaMainWindowState extends State<InjaMainWindow>
               children: [
                 Expanded(
                   child: Directionality(
-                    textDirection: inputDir,
-                    child: TextField(
-                      key: const ValueKey('target_peer_input'),
-                      controller: _targetCtrl,
-                      onChanged: c.onTargetInputChanged,
-                      onSubmitted: (_) => _triggerConnect(),
-                      cursorColor: const Color(0xFF0284C7),
-                      cursorWidth: 2.6,
-                      style: TextStyle(
-                        fontFamily: InjaTheme.fontFamilyFa,
-                        fontSize: 18.5,
-                        fontWeight: FontWeight.w800,
-                        color: p.fg,
-                      ),
-                      decoration: InputDecoration(
-                        hintText: s.t('target_input_placeholder'),
-                        hintStyle: TextStyle(
-                          fontFamily: InjaTheme.fontFamilyFa,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                          color: p.fgMuted,
+                    textDirection: phraseMode ? inputDir : TextDirection.ltr,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: LayoutBuilder(
+                            builder: (context, constraints) {
+                              final maxW = constraints.maxWidth.isFinite
+                                  ? constraints.maxWidth
+                                  : 196.0;
+                              var fittedFont = phraseMode ? 18.5 : 20.0;
+                              var fittedSpacing = phraseMode ? 0.0 : 1.0;
+                              if (!phraseMode && maxW > 60) {
+                                final usable = (maxW - 14.0).clamp(60.0, 260.0);
+                                final tp = TextPainter(
+                                  text: const TextSpan(
+                                    text: '88 88 88 88 88',
+                                    style: TextStyle(
+                                      fontFamily: 'monospace',
+                                      fontSize: 20.0,
+                                      fontWeight: FontWeight.w900,
+                                      letterSpacing: 0.0,
+                                    ),
+                                  ),
+                                  textDirection: TextDirection.ltr,
+                                  maxLines: 1,
+                                )..layout();
+                                final baseW = tp.width;
+                                tp.dispose();
+                                if (baseW > 0) {
+                                  if (baseW > usable) {
+                                    fittedFont = (20.0 * (usable / baseW))
+                                        .clamp(13.0, 20.0);
+                                    fittedSpacing = 0.0;
+                                  } else {
+                                    fittedSpacing =
+                                        ((usable - baseW) / 14.0).clamp(0.2, 3.2);
+                                  }
+                                }
+                              }
+                              return TextField(
+                                key: const ValueKey('target_peer_input'),
+                                controller: _targetCtrl,
+                                onChanged: c.onTargetInputChanged,
+                                onSubmitted: (_) => _triggerConnect(),
+                                keyboardType: phraseMode
+                                    ? TextInputType.text
+                                    : TextInputType.number,
+                                inputFormatters: phraseMode
+                                    ? null
+                                    : const [InjaTenDigitIdFormatter()],
+                                textAlign: phraseMode
+                                    ? TextAlign.start
+                                    : TextAlign.left,
+                                cursorColor: const Color(0xFF0284C7),
+                                cursorWidth: 2.4,
+                                style: TextStyle(
+                                  fontFamily: phraseMode
+                                      ? InjaTheme.fontFamilyFa
+                                      : 'monospace',
+                                  fontSize: fittedFont,
+                                  letterSpacing: fittedSpacing,
+                                  fontWeight: FontWeight.w900,
+                                  color: p.fg,
+                                ),
+                                decoration: InputDecoration(
+                                  hintText: s.t('target_input_placeholder'),
+                                  hintTextDirection: phraseMode
+                                      ? s.direction
+                                      : TextDirection.ltr,
+                                  hintStyle: TextStyle(
+                                    fontFamily: phraseMode
+                                        ? InjaTheme.fontFamilyFa
+                                        : 'monospace',
+                                    fontSize: phraseMode ? 14 : fittedFont,
+                                    letterSpacing:
+                                        phraseMode ? 0.0 : fittedSpacing,
+                                    fontWeight: FontWeight.w600,
+                                    color: p.fgMuted.withOpacity(0.48),
+                                  ),
+                                  filled: false,
+                                  isDense: true,
+                                  border: InputBorder.none,
+                                  enabledBorder: InputBorder.none,
+                                  focusedBorder: InputBorder.none,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 10,
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
                         ),
-                        filled: false,
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 12,
+                        // Trailing fixed Clear slot at the right end of LTR digits (zero width jump)
+                        SizedBox(
+                          width: 24,
+                          height: 28,
+                          child: _targetCtrl.text.isNotEmpty
+                              ? IconButton(
+                                  key: const ValueKey('target_clear_btn'),
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints.tightFor(
+                                    width: 24,
+                                    height: 28,
+                                  ),
+                                  onPressed: () {
+                                    _targetCtrl.clear();
+                                    c.onTargetInputChanged('');
+                                  },
+                                  icon: Icon(
+                                    Icons.clear_rounded,
+                                    size: 16,
+                                    color: p.fgMuted,
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
                         ),
-                        suffixIcon: _targetCtrl.text.isNotEmpty
-                            ? IconButton(
-                                onPressed: () {
-                                  _targetCtrl.clear();
-                                  c.onTargetInputChanged('');
-                                },
-                                icon: Icon(Icons.clear_rounded, size: 18, color: p.fgMuted),
-                              )
-                            : null,
-                      ),
+                      ],
                     ),
                   ),
                 ),
+                const SizedBox(width: 4),
                 // Paste from Clipboard button
                 Tooltip(
                   message: s.t('paste_clipboard_tooltip'),
                   child: IconButton(
                     key: const ValueKey('target_paste_btn'),
                     onPressed: () => _pasteTargetFromClipboard(context),
-                    constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+                    constraints: const BoxConstraints.tightFor(width: 34, height: 34),
                     padding: EdgeInsets.zero,
                     style: IconButton.styleFrom(
                       backgroundColor: isDark
@@ -1390,15 +1650,15 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                     ),
                     icon: Icon(
                       Icons.content_paste_rounded,
-                      size: 18,
+                      size: 17,
                       color: isDark ? p.cyan : const Color(0xFF0284C7),
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 // Cyan-Blue Gradient Connect CTA
                 SizedBox(
-                  height: 46,
+                  height: 44,
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: v.canConnect ? ctaGradient : null,
@@ -1423,17 +1683,17 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                         shadowColor: Colors.transparent,
                         foregroundColor: Colors.white,
                         disabledForegroundColor: p.fgMuted,
-                        padding: const EdgeInsets.symmetric(horizontal: 15),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
                         ),
                       ),
-                      icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                      icon: const Icon(Icons.play_arrow_rounded, size: 18),
                       label: Text(
                         s.t('connect_btn'),
                         style: const TextStyle(
                           fontFamily: InjaTheme.fontFamilyFa,
-                          fontSize: 13.5,
+                          fontSize: 13,
                           fontWeight: FontWeight.w800,
                         ),
                       ),
@@ -1444,137 +1704,193 @@ class _InjaMainWindowState extends State<InjaMainWindow>
             ),
           ),
 
-          // Bottom guidance row + Secure P2P pill
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  _targetStatusSubtitle(s, v),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: InjaTheme.fontFamilyFa,
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: v.tick2Online
-                        ? p.emerald
-                        : v.tick1ValidStructure
-                            ? (isDark ? p.cyan : const Color(0xFF0369A1))
-                            : v.kind == TargetInputKind.numericInvalid
-                                ? p.coral
-                                : p.fgSecondary,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                decoration: BoxDecoration(
-                  color: capsuleBg.withOpacity(0.88),
-                  borderRadius: BorderRadius.circular(9),
-                  border: Border.all(color: skyBorder),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.verified_user_rounded, size: 13.5, color: p.emerald),
-                    const SizedBox(width: 4),
-                    Text(
-                      s.t('p2p_secure_badge'),
-                      style: TextStyle(
-                        fontFamily: InjaTheme.fontFamilyFa,
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w800,
-                        color: p.fgSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
+          const Spacer(),
+
+          // Row 1 below input: Code Validation ("صحت سنجی کد" / "کد معتبر است" / "کد صحیح نمیباشد")
+          _buildTargetCodeValidationRow(p, s, v, capsuleBg, skyBorder),
+
+          const SizedBox(height: 8),
+
+          // Row 2 below input: Remote User Online/Offline status with icon & emoji
+          _buildTargetOnlineStatusRow(p, s, v, capsuleBg, skyBorder),
         ],
       ),
     );
   }
 
-  Widget _buildDualCheckmarks(
+  Widget _buildTargetCodeValidationRow(
     InjaPalette p,
     InjaStrings s,
     InjaTargetVerification v,
+    Color baseBg,
+    Color baseBorder,
   ) {
-    final isDark = c.isDark;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+    final isValid = v.tick1ValidStructure;
+    final isInvalid = v.kind == TargetInputKind.numericInvalid;
+
+    final Color bg = isValid
+        ? p.emeraldSoft
+        : isInvalid
+            ? p.coralSoft
+            : baseBg.withOpacity(0.86);
+    final Color border = isValid
+        ? p.emerald.withOpacity(0.55)
+        : isInvalid
+            ? p.coral.withOpacity(0.55)
+            : baseBorder.withOpacity(0.85);
+    final Color textColor = isValid
+        ? p.emerald
+        : isInvalid
+            ? p.coral
+            : p.fgMuted;
+    final String label = isValid
+        ? s.t('code_verify_valid')
+        : isInvalid
+            ? s.t('code_verify_invalid')
+            : s.t('code_verify_idle');
+
+    return AnimatedContainer(
+      key: const ValueKey('target_verify_row_1'),
+      duration: const Duration(milliseconds: 180),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF0B1826) : Colors.white.withOpacity(0.92),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: v.tick2Online
-              ? p.emerald.withOpacity(0.55)
-              : (isDark ? const Color(0xFF1E4A68) : const Color(0xFFAAD9EC)),
-        ),
+        color: bg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: border, width: 1.15),
       ),
       child: Row(
-        mainAxisSize: MainAxisSize.min,
         children: [
-          Tooltip(
-            message: s.t('tick_valid_code'),
-            child: Icon(
-              Icons.check_circle_rounded,
-              key: const ValueKey('target_tick_1'),
-              size: 17,
-              color: v.tick1ValidStructure ? p.emerald : p.borderStrong,
-            ),
+          Icon(
+            isValid
+                ? Icons.check_circle_rounded
+                : isInvalid
+                    ? Icons.cancel_rounded
+                    : Icons.help_outline_rounded,
+            key: const ValueKey('target_tick_1'),
+            size: 19,
+            color: isValid
+                ? p.emerald
+                : isInvalid
+                    ? p.coral
+                    : p.fgMuted.withOpacity(0.75),
           ),
-          const SizedBox(width: 5),
-          Tooltip(
-            message: s.t('tick_peer_online'),
-            child: v.tick2CheckingOnline
-                ? SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: p.cyan,
-                    ),
-                  )
-                : Icon(
-                    Icons.done_all_rounded,
-                    key: const ValueKey('target_tick_2'),
-                    size: 18,
-                    color: v.tick2Online ? p.emerald : p.borderStrong,
-                  ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: InjaTheme.fontFamilyFa,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w800,
+                color: textColor,
+              ),
+            ),
           ),
         ],
       ),
     );
   }
 
-  String _targetStatusSubtitle(InjaStrings s, InjaTargetVerification v) {
-    final isFa = c.lang == InjaLang.fa;
-    if (v.kind == TargetInputKind.empty) {
-      return isFa
-          ? 'کد ۱۰ رقمی (مثلاً 25 32 70 96 43) یا ۳ کلمه فارسی (با یا بدون خط تیره) وارد کنید'
-          : 'Enter a 10-digit ID or 3-word Persian phrase (with or without dashes)';
-    }
-    if (v.kind == TargetInputKind.numericInvalid) {
-      return isFa
-          ? 'کد ۱۰ رقمی واردشده اشتباه تایپ شده است (چک‌سام نامعتبر)'
-          : '10-digit ID checksum is invalid — please check for typos';
-    }
-    if (v.tick2Online) {
-      final hint = v.resolvedDisplayHint;
-      return hint != null && hint.isNotEmpty
-          ? '${s.t('tick_peer_online')} • $hint'
-          : s.t('tick_peer_online');
-    }
-    if (v.tick1ValidStructure) {
-      return v.tick2CheckingOnline
-          ? (isFa ? 'در حال بررسی آنلاین بودن دستگاه مقصد...' : 'Checking peer online status...')
-          : s.t('tick_valid_code');
-    }
-    return isFa ? 'در حال تکمیل شناسه مقصد...' : 'Keep typing target ID or 3-word phrase...';
+  Widget _buildTargetOnlineStatusRow(
+    InjaPalette p,
+    InjaStrings s,
+    InjaTargetVerification v,
+    Color baseBg,
+    Color baseBorder,
+  ) {
+    final isChecking = v.tick1ValidStructure && v.tick2CheckingOnline;
+    final isOnline = v.tick1ValidStructure && !isChecking && v.tick2Online;
+    final isOffline =
+        v.tick1ValidStructure && !isChecking && v.tick2Checked && !v.tick2Online;
+
+    final Color bg = isOnline
+        ? p.emeraldSoft
+        : isOffline
+            ? p.coralSoft
+            : baseBg.withOpacity(0.86);
+    final Color border = isOnline
+        ? p.emerald.withOpacity(0.55)
+        : isOffline
+            ? p.coral.withOpacity(0.55)
+            : baseBorder.withOpacity(0.85);
+    final Color textColor = isOnline
+        ? p.emerald
+        : isOffline
+            ? p.coral
+            : isChecking
+                ? p.cyan
+                : p.fgMuted;
+
+    final String emoji = isOnline
+        ? '🟢'
+        : isOffline
+            ? '🔴'
+            : '⚪';
+
+    final String label = isChecking
+        ? s.t('peer_status_checking')
+        : isOnline
+            ? s.t('peer_status_online')
+            : isOffline
+                ? s.t('peer_status_offline')
+                : s.t('peer_status_idle');
+
+    return AnimatedContainer(
+      key: const ValueKey('target_verify_row_2'),
+      duration: const Duration(milliseconds: 180),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: border, width: 1.15),
+      ),
+      child: Row(
+        children: [
+          if (isChecking)
+            SizedBox(
+              width: 17,
+              height: 17,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: p.cyan,
+              ),
+            )
+          else
+            Icon(
+              isOnline
+                  ? Icons.sensors_rounded
+                  : isOffline
+                      ? Icons.cloud_off_rounded
+                      : Icons.wifi_tethering_off_rounded,
+              key: const ValueKey('target_tick_2'),
+              size: 19,
+              color: isOnline
+                  ? p.emerald
+                  : isOffline
+                      ? p.coral
+                      : p.fgMuted.withOpacity(0.75),
+            ),
+          const SizedBox(width: 8),
+          Text(emoji, style: const TextStyle(fontSize: 12.5)),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: InjaTheme.fontFamilyFa,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w800,
+                color: textColor,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   /// 4 Prominent Privacy-by-Default Toggles + Security Shield Button (Spec §7.3).

@@ -6,7 +6,8 @@
 /// lights up green instantaneously without a server round-trip.
 library injadesk_damm;
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_hbb/injadesk/features.dart';
 
 const List<List<int>> _dammTable = <List<int>>[
   [0, 3, 1, 7, 5, 9, 8, 6, 4, 2],
@@ -51,6 +52,23 @@ String normalizeNumericId(String input) {
       continue;
     } else {
       buf.writeCharCode(code);
+    }
+  }
+  return buf.toString();
+}
+
+/// Extracts strictly ASCII digits (`0-9`) from [input], normalizing Persian/Arabic
+/// numerals and capping at [maxDigits] (default 10).
+String extractCappedAsciiDigits(String input, {int maxDigits = 10}) {
+  final buf = StringBuffer();
+  for (final code in input.runes) {
+    if (buf.length >= maxDigits) break;
+    if (code >= 0x30 && code <= 0x39) {
+      buf.writeCharCode(code);
+    } else if (code >= 0x06F0 && code <= 0x06F9) {
+      buf.writeCharCode(0x30 + (code - 0x06F0));
+    } else if (code >= 0x0660 && code <= 0x0669) {
+      buf.writeCharCode(0x30 + (code - 0x0660));
     }
   }
   return buf.toString();
@@ -108,6 +126,59 @@ String formatGroupedNumericId(String raw) {
   return buf.toString();
 }
 
+/// Formats any pasted/typed text strictly as up to 10 digits grouped in pairs
+/// separated by a single space (`XX XX XX XX XX`).
+String formatCappedTenDigitPairs(String raw) {
+  final digits = extractCappedAsciiDigits(raw, maxDigits: 10);
+  if (digits.isEmpty) return '';
+  return formatGroupedNumericId(digits);
+}
+
+/// Strict 10-digit target input formatter (v2.1):
+/// - Accepts ONLY digits (auto-normalizing Persian/Arabic numerals to ASCII 0-9)
+/// - Caps length strictly at 10 digits
+/// - Automatically inserts a single space every 2 digits (`36 12 48 75 70`)
+/// - Preserves accurate left-to-right cursor position while typing, editing, or pasting
+class InjaTenDigitIdFormatter extends TextInputFormatter {
+  const InjaTenDigitIdFormatter();
+
+  static bool _isDigitRune(int code) {
+    return (code >= 0x30 && code <= 0x39) ||
+        (code >= 0x06F0 && code <= 0x06F9) ||
+        (code >= 0x0660 && code <= 0x0669);
+  }
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final digits = extractCappedAsciiDigits(newValue.text, maxDigits: 10);
+    final formatted = digits.isEmpty ? '' : formatGroupedNumericId(digits);
+
+    final rawEnd = newValue.selection.end < 0
+        ? newValue.text.length
+        : newValue.selection.end.clamp(0, newValue.text.length);
+    var digitsBeforeCursor = 0;
+    for (final rune in newValue.text.substring(0, rawEnd).runes) {
+      if (_isDigitRune(rune)) digitsBeforeCursor++;
+    }
+    if (digitsBeforeCursor > digits.length) {
+      digitsBeforeCursor = digits.length;
+    }
+
+    final mappedOffset = digitsBeforeCursor == 0
+        ? 0
+        : (digitsBeforeCursor + ((digitsBeforeCursor - 1) ~/ 2))
+            .clamp(0, formatted.length);
+
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: mappedOffset),
+    );
+  }
+}
+
 /// Returns true if the input contains Persian/Arabic letters (for Smart RTL/LTR Caret).
 bool containsPersianOrArabicLetters(String input) {
   for (final code in input.runes) {
@@ -143,13 +214,20 @@ TextDirection detectSmartInputDirection(
 }
 
 /// Classifies the user's target input box value to drive Tick #1 (structural validity).
-/// Accepts Persian 3-word phrases both space-separated (`نوبهار کارناوال باتری`) and
-/// dash-separated (`نوبهار - کارناوال - باتری`).
-TargetInputKind classifyTargetInput(String raw) {
+/// SUSPENDED_PHRASE_ALIAS / SUSPENDED_SHORT_VANITY:
+/// When feature flags are disabled (v2.1 default), only full 10-digit Damm-valid
+/// IDs return [TargetInputKind.numericValid10]; 5–7 digit partial inputs stay
+/// [TargetInputKind.numericIncomplete].
+TargetInputKind classifyTargetInput(
+  String raw, {
+  bool allowPhraseAlias = InjaFeatures.phraseAliasEnabled,
+  bool allowShortVanity = InjaFeatures.shortVanityNumericEnabled,
+}) {
   final trimmed = raw.trim();
   if (trimmed.isEmpty) return TargetInputKind.empty;
 
   if (containsPersianOrArabicLetters(trimmed)) {
+    if (!allowPhraseAlias) return TargetInputKind.numericInvalid;
     final words = trimmed
         .split(RegExp(r'[\s\-–—ـ]+'))
         .where((w) => w.isNotEmpty)
@@ -168,7 +246,10 @@ TargetInputKind classifyTargetInput(String raw) {
         ? TargetInputKind.numericValid10
         : TargetInputKind.numericInvalid;
   }
-  if (norm.length >= 5 && norm.length <= 7 && norm.codeUnitAt(0) != 0x30) {
+  if (allowShortVanity &&
+      norm.length >= 5 &&
+      norm.length <= 7 &&
+      norm.codeUnitAt(0) != 0x30) {
     return TargetInputKind.numericValidVanity;
   }
   if (norm.length < 10) {
@@ -214,17 +295,19 @@ int compareSemanticVersions(String a, String b) {
 }
 
 /// Builds the canonical scannable Quick Share QR URI (`injadesk://connect?...`)
-/// encoding the 10-digit numeric ID, optional Persian alias, and temporary password.
+/// encoding the 10-digit numeric ID, optional Persian alias (when enabled), and temporary password.
 String buildQuickShareQrPayload({
   required String numericId,
   String? aliasPhraseFa,
   required String password,
 }) {
   final cleanId = normalizeNumericId(numericId);
+  final includeAlias = InjaFeatures.phraseAliasEnabled &&
+      aliasPhraseFa != null &&
+      aliasPhraseFa.trim().isNotEmpty;
   final params = <String, String>{
     'id': cleanId,
-    if (aliasPhraseFa != null && aliasPhraseFa.trim().isNotEmpty)
-      'alias': aliasPhraseFa.trim(),
+    if (includeAlias) 'alias': aliasPhraseFa.trim(),
     if (password.trim().isNotEmpty) 'pw': password.trim(),
   };
   return Uri(scheme: 'injadesk', host: 'connect', queryParameters: params)
@@ -232,10 +315,18 @@ String buildQuickShareQrPayload({
 }
 
 /// True when Tick #1 (structural check) should light up green.
-bool isTickOneGreen(String raw) {
-  final kind = classifyTargetInput(raw);
+bool isTickOneGreen(
+  String raw, {
+  bool allowPhraseAlias = InjaFeatures.phraseAliasEnabled,
+  bool allowShortVanity = InjaFeatures.shortVanityNumericEnabled,
+}) {
+  final kind = classifyTargetInput(
+    raw,
+    allowPhraseAlias: allowPhraseAlias,
+    allowShortVanity: allowShortVanity,
+  );
   return kind == TargetInputKind.numericValid10 ||
-      kind == TargetInputKind.numericValidVanity ||
-      kind == TargetInputKind.persianAliasCandidate;
+      (allowShortVanity && kind == TargetInputKind.numericValidVanity) ||
+      (allowPhraseAlias && kind == TargetInputKind.persianAliasCandidate);
 }
 

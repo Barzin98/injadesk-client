@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
+import 'package:flutter_hbb/injadesk/features.dart';
 import 'package:flutter_hbb/injadesk/utils/damm.dart';
 import 'package:flutter_hbb/injadesk/version.dart';
 
@@ -201,20 +202,25 @@ class InjaPeerItem {
 
   /// Smart title hierarchy (Spec §9.1):
   /// 1. User's custom saved name
-  /// 2. 3-word Persian alias (ONLY if NOT guest)
+  /// 2. 3-word Persian alias (ONLY if phrase aliases enabled AND NOT guest)
   /// 3. Formatted 10-digit numeric ID
   String get smartTitle {
     if (customName != null && customName!.trim().isNotEmpty) {
       return customName!.trim();
     }
-    if (!isGuest && aliasPhraseFa != null && aliasPhraseFa!.trim().isNotEmpty) {
+    if (InjaFeatures.phraseAliasEnabled &&
+        !isGuest &&
+        aliasPhraseFa != null &&
+        aliasPhraseFa!.trim().isNotEmpty) {
       return aliasPhraseFa!.trim();
     }
     return formattedId.isNotEmpty ? formattedId : numericId;
   }
 
   /// Subtitle showing hidden-alias enforcement for guest devices (Spec §4.3 & §7.4).
-  String? get visibleAliasOrNull => isGuest ? null : aliasPhraseFa;
+  /// SUSPENDED_PHRASE_ALIAS: returns null while phrase aliases are suspended.
+  String? get visibleAliasOrNull =>
+      (!InjaFeatures.phraseAliasEnabled || isGuest) ? null : aliasPhraseFa;
 
   InjaPeerItem copyWith({
     String? customName,

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_hbb/injadesk/features.dart';
 import 'package:flutter_hbb/injadesk/i18n/inja_strings.dart';
 import 'package:flutter_hbb/injadesk/settings/inja_settings_view.dart';
 import 'package:flutter_hbb/injadesk/state/inja_app_controller.dart';
@@ -237,21 +238,23 @@ class _InjaMobileShellState extends State<InjaMobileShell> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
-                if (visibleAlias != null)
-                  Chip(
-                    backgroundColor: p.violetSoft,
-                    label: Text(
-                      visibleAlias,
-                      style: TextStyle(color: p.violet, fontWeight: FontWeight.w700),
+                if (InjaFeatures.phraseAliasEnabled) ...[
+                  const SizedBox(height: 8),
+                  if (visibleAlias != null)
+                    Chip(
+                      backgroundColor: p.violetSoft,
+                      label: Text(
+                        visibleAlias,
+                        style: TextStyle(color: p.violet, fontWeight: FontWeight.w700),
+                      ),
+                    )
+                  else
+                    TextButton.icon(
+                      onPressed: widget.onOpenLoginModal,
+                      icon: Icon(Icons.lock_outline_rounded, size: 16, color: p.indigo),
+                      label: Text(s.t('login_to_view_alias')),
                     ),
-                  )
-                else
-                  TextButton.icon(
-                    onPressed: widget.onOpenLoginModal,
-                    icon: Icon(Icons.lock_outline_rounded, size: 16, color: p.indigo),
-                    label: Text(s.t('login_to_view_alias')),
-                  ),
+                ],
                 const SizedBox(height: 8),
                 Row(
                   children: [
@@ -430,17 +433,31 @@ class _InjaMobileShellState extends State<InjaMobileShell> {
               ),
               const SizedBox(height: 12),
               Directionality(
-                textDirection: detectSmartInputDirection(
-                  _targetCtrl.text,
-                  defaultIsRtl: isFa,
-                ),
+                textDirection: InjaFeatures.phraseAliasEnabled
+                    ? detectSmartInputDirection(
+                        _targetCtrl.text,
+                        defaultIsRtl: isFa,
+                      )
+                    : TextDirection.ltr,
                 child: TextField(
                   key: const ValueKey('mobile_target_input'),
                   controller: _targetCtrl,
                   onChanged: c.onTargetInputChanged,
                   onSubmitted: (_) => _triggerConnect(),
+                  keyboardType: InjaFeatures.phraseAliasEnabled
+                      ? TextInputType.text
+                      : TextInputType.number,
+                  inputFormatters: InjaFeatures.phraseAliasEnabled
+                      ? null
+                      : const [InjaTenDigitIdFormatter()],
+                  textAlign: InjaFeatures.phraseAliasEnabled
+                      ? TextAlign.start
+                      : TextAlign.left,
                   decoration: InputDecoration(
                     hintText: s.t('target_input_placeholder'),
+                    hintTextDirection: InjaFeatures.phraseAliasEnabled
+                        ? s.direction
+                        : TextDirection.ltr,
                   ),
                 ),
               ),

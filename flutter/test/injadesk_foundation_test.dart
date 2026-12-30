@@ -42,16 +42,44 @@ void main() {
       expect(validate10DigitId('۲۵ ۳۲ ۷۰ ۹۶ ۴$check'), isTrue);
     });
 
-    test('classifies 3-word Persian aliases (with or without dashes) and vanity 5-7 digit IDs', () {
+    test('suspends 3-word phrases & 5-7 digit vanity IDs by default (v2.1) while keeping re-enable path intact', () {
+      // Suspended defaults (v2.1): 5-7 digits MUST NOT trigger green tick; phrases rejected
+      expect(isTickOneGreen('21254'), isFalse);
+      expect(isTickOneGreen('123456'), isFalse);
+      expect(isTickOneGreen('1234567'), isFalse);
+      expect(
+        classifyTargetInput('21254'),
+        equals(TargetInputKind.numericIncomplete),
+      );
       expect(
         classifyTargetInput('کتاب درخت ماشین'),
+        equals(TargetInputKind.numericInvalid),
+      );
+      expect(isTickOneGreen('نوبهار-کارناوال-باتری'), isFalse);
+
+      // Re-enabled mode (SUSPENDED_PHRASE_ALIAS): all phrase & vanity classification preserved
+      expect(
+        classifyTargetInput('کتاب درخت ماشین', allowPhraseAlias: true),
         equals(TargetInputKind.persianAliasCandidate),
       );
       expect(
-        classifyTargetInput('نوبهار - کارناوال - باتری'),
+        classifyTargetInput('نوبهار - کارناوال - باتری', allowPhraseAlias: true),
         equals(TargetInputKind.persianAliasCandidate),
       );
-      expect(isTickOneGreen('نوبهار-کارناوال-باتری'), isTrue);
+      expect(
+        isTickOneGreen('نوبهار-کارناوال-باتری', allowPhraseAlias: true),
+        isTrue,
+      );
+      expect(
+        classifyTargetInput('کتاب درخت', allowPhraseAlias: true),
+        equals(TargetInputKind.persianAliasIncomplete),
+      );
+      expect(isTickOneGreen('12345', allowShortVanity: true), isTrue);
+      expect(
+        classifyTargetInput('12345', allowShortVanity: true),
+        equals(TargetInputKind.numericValidVanity),
+      );
+
       expect(
         formatAliasPhraseForDisplay('نوبهار کارناوال باتری', isVanityPaid: false),
         equals('نوبهار - کارناوال - باتری'),
@@ -60,9 +88,11 @@ void main() {
         formatAliasPhraseForDisplay('آسمان آبی روشن', isVanityPaid: true),
         equals('آسمان آبی روشن'),
       );
-      expect(compareSemanticVersions('2.0', '1.0.0.0'), greaterThan(0));
-      expect(compareSemanticVersions('1.0', '2.0'), lessThan(0));
-      expect(compareSemanticVersions('2.0', '2.0.0.0'), equals(0));
+      expect(compareSemanticVersions('2.1', '2.0.0.0'), greaterThan(0));
+      expect(compareSemanticVersions('2.0', '2.1'), lessThan(0));
+      expect(compareSemanticVersions('2.1', '2.1.0.0'), equals(0));
+
+      // QR omits alias while suspended
       final qr = buildQuickShareQrPayload(
         numericId: '25 32 70 96 43',
         aliasPhraseFa: 'نوبهار - کارناوال - باتری',
@@ -70,15 +100,25 @@ void main() {
       );
       expect(qr, startsWith('injadesk://connect?'));
       expect(qr, contains('id=2532709643'));
-      expect(
-        classifyTargetInput('کتاب درخت'),
-        equals(TargetInputKind.persianAliasIncomplete),
-      );
-      expect(isTickOneGreen('12345'), isTrue);
-      expect(
-        classifyTargetInput('12345'),
-        equals(TargetInputKind.numericValidVanity),
-      );
+      expect(qr, isNot(contains('alias=')));
+    });
+
+    test('InjaTenDigitIdFormatter enforces 10-digit cap, Persian digit normalization, and 2-digit auto spacing', () {
+      const formatter = InjaTenDigitIdFormatter();
+      TextEditingValue apply(String input) => formatter.formatEditUpdate(
+            TextEditingValue.empty,
+            TextEditingValue(
+              text: input,
+              selection: TextSelection.collapsed(offset: input.length),
+            ),
+          );
+
+      expect(apply('3612487570').text, equals('36 12 48 75 70'));
+      expect(apply('۳۶۱۲۴۸۷۵۷۰۹۹۹').text, equals('36 12 48 75 70'));
+      expect(apply('ab36cd12!').text, equals('36 12'));
+      expect(apply('361').text, equals('36 1'));
+      expect(apply('361').selection.baseOffset, equals(4));
+      expect(apply('36124875701234').text.length, equals(14));
     });
 
     test('detects Smart RTL/LTR caret direction accurately', () {
@@ -105,8 +145,8 @@ void main() {
       expect(dark.brightness, equals(Brightness.dark));
       expect(light.colorScheme.primary, equals(InjaPalette.light.violet));
       expect(dark.colorScheme.secondary, equals(InjaPalette.dark.cyan));
-      expect(kInjaDeskDisplayVersion, equals('2.0'));
-      expect(kInjaDeskBinaryVersion, equals('2.0.0.0'));
+      expect(kInjaDeskDisplayVersion, equals('2.1'));
+      expect(kInjaDeskBinaryVersion, equals('2.1.0.0'));
     });
 
     test('has full FA and EN translations with correct directions', () {

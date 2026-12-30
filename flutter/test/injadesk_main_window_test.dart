@@ -41,45 +41,71 @@ void main() {
         ),
       );
 
-      // 1. My ID is formatted in 2-digit groups, guest hides 3-word alias & shows login prompt
+      // 1. My ID uses Design #1 well in 2-digit groups and hides suspended 3-word phrase & guest prompt
+      expect(find.byKey(const ValueKey('my_id_design_1_well')), findsOneWidget);
       expect(find.text(formatGroupedNumericId(myId)), findsOneWidget);
       expect(find.text('سیب دریا باران'), findsNothing);
-      expect(find.byKey(const ValueKey('guest_alias_login_prompt')), findsOneWidget);
+      expect(find.byKey(const ValueKey('guest_alias_login_prompt')), findsNothing);
 
-      // 2. Target Input starts completely empty and has NO copy button
+      // 2. Target Input starts empty, left-aligned LTR, with idle Row 1 ("صحت سنجی کد") & Row 2
       final targetField = tester.widget<TextField>(
         find.byKey(const ValueKey('target_peer_input')),
       );
       expect(targetField.controller?.text, isEmpty);
+      expect(targetField.textAlign, equals(TextAlign.left));
+      expect(find.text('صحت سنجی کد'), findsOneWidget);
 
-      // 3. Invalid 10-digit checksum fails Tick #1
-      final badId = '${peerId.substring(0, 9)}${(int.parse(peerId[9]) + 1) % 10}';
-      await tester.enterText(find.byKey(const ValueKey('target_peer_input')), badId);
+      // 3. 5-7 digits MUST NOT prematurely light Tick #1 green (regression test for v2.1 fix)
+      await tester.enterText(find.byKey(const ValueKey('target_peer_input')), '21254');
       await tester.pump();
+      expect(targetField.controller?.text, equals('21 25 4'));
       expect(ctrl.target.tick1ValidStructure, isFalse);
+      expect(find.text('صحت سنجی کد'), findsOneWidget);
+      expect(find.text('کد معتبر است'), findsNothing);
 
-      // 4. Valid 10-digit Damm ID immediately lights Tick #1 and async lights Tick #2 (Online)
+      // 4. Invalid 10-digit checksum shows red "کد صحیح نمیباشد" and enforces 10-digit cap
+      final badId = '${peerId.substring(0, 9)}${(int.parse(peerId[9]) + 1) % 10}';
+      await tester.enterText(find.byKey(const ValueKey('target_peer_input')), '${badId}999');
+      await tester.pump();
+      expect(targetField.controller?.text, equals(formatGroupedNumericId(badId)));
+      expect(ctrl.target.tick1ValidStructure, isFalse);
+      expect(find.text('کد صحیح نمیباشد'), findsOneWidget);
+
+      // 5. Valid 10-digit Damm ID shows green "کد معتبر است" and async "کاربر مقصد آنلاین است"
       await tester.enterText(find.byKey(const ValueKey('target_peer_input')), peerId);
       await tester.pump();
+      expect(targetField.controller?.text, equals(formatGroupedNumericId(peerId)));
       expect(ctrl.target.tick1ValidStructure, isTrue);
+      expect(find.text('کد معتبر است'), findsOneWidget);
 
       await tester.pump(const Duration(milliseconds: 400));
       expect(ctrl.target.tick2Online, isTrue);
+      expect(find.text('کاربر مقصد آنلاین است'), findsOneWidget);
 
-      // 5. Connect button connects to verified numeric ID
+      // 6. Valid 10-digit offline peer shows "کاربر مقصد آفلاین است"
+      final offlinePeer = valid10DigitId('719283746');
+      await tester.enterText(find.byKey(const ValueKey('target_peer_input')), offlinePeer);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(ctrl.target.tick1ValidStructure, isTrue);
+      expect(ctrl.target.tick2Online, isFalse);
+      expect(find.text('کاربر مقصد آفلاین است'), findsOneWidget);
+
+      // Re-enter online peer and verify Connect button connects to clean 10-digit numeric ID
+      await tester.enterText(find.byKey(const ValueKey('target_peer_input')), peerId);
+      await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.byKey(const ValueKey('target_connect_btn')));
       await tester.pump();
       expect(connectedId, peerId);
 
-      // 6. Signing in reveals user's 3-word alias immediately with free-tier dashes
+      // 7. Signing in keeps 3-word phrase hidden while suspended in v2.1
       ctrl.setAuthenticatedUser(
         token: 'tok-123',
         name: 'برزین',
         email: 'barzin@example.com',
       );
       await tester.pumpAndSettle();
-      expect(find.text('سیب - دریا - باران'), findsOneWidget);
-      expect(find.byKey(const ValueKey('copy_my_alias_btn')), findsOneWidget);
+      expect(find.text('سیب - دریا - باران'), findsNothing);
+      expect(find.byKey(const ValueKey('copy_my_alias_btn')), findsNothing);
     },
   );
 
@@ -183,8 +209,8 @@ void main() {
           ),
         ],
         updateInfo: const InjaUpdateInfo(
-          displayVersion: '2.1',
-          fileVersion: '2.1.0.0',
+          displayVersion: '2.2',
+          fileVersion: '2.2.0.0',
           downloadUrl: 'https://dl.injadesk.com/windows/inJaDesk%20Installer%20-%20ver%202.1.exe',
           portableDownloadUrl: '',
           sha256: '',
@@ -256,10 +282,18 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('updater_later_btn')));
       await tester.pump(const Duration(milliseconds: 300));
 
-      // 8. In-window Settings opens smoothly with Advanced Settings toggle
+      // 8. In-window Settings opens smoothly in 2-column desktop grid with interactive switches
       await tester.tap(find.byKey(const ValueKey('header_settings_btn')));
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('تنظیمات اینجادسک'), findsOneWidget);
+      final opt1 = tester.getRect(find.text('اجرای خودکار همراه با روشن شدن ویندوز'));
+      final opt2 = tester.getRect(find.text('انتقال به سیستم‌تری هنگام بستن پنجره'));
+      expect((opt1.center.dy - opt2.center.dy).abs(), lessThan(24.0));
+      expect((opt1.center.dx - opt2.center.dx).abs(), greaterThan(200.0));
+      expect(ctrl.settings.lockWindowsOnDisconnect, isFalse);
+      await tester.tap(find.text('قفل خودکار ویندوز پس از قطع اتصال'));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(ctrl.settings.lockWindowsOnDisconnect, isTrue);
       await tester.tap(find.byKey(const ValueKey('settings_back_btn')));
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.byKey(const ValueKey('target_peer_input')), findsOneWidget);
@@ -334,8 +368,8 @@ void main() {
         isLoggedIn: true,
         accessToken: 'test-token',
         updateInfo: const InjaUpdateInfo(
-          displayVersion: '2.1',
-          fileVersion: '2.1.0.0',
+          displayVersion: '2.2',
+          fileVersion: '2.2.0.0',
           downloadUrl: 'https://dl.injadesk.com/windows/test.exe',
           portableDownloadUrl: '',
           sha256: '',

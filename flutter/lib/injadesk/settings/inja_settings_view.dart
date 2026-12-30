@@ -4,11 +4,10 @@ import 'package:flutter_hbb/injadesk/state/inja_app_controller.dart';
 import 'package:flutter_hbb/injadesk/theme/inja_theme.dart';
 import 'package:flutter_hbb/injadesk/version.dart';
 
-/// In-Window Settings page (Spec §8):
+/// In-Window Settings page (v2.1 — Two-Column Desktop Grid + High-Contrast Switches):
 /// - Opens smoothly inside the exact same Main Window (zero separate popup windows)
-/// - Default Simple view shows the 8 essential everyday settings
-/// - Expandable "Advanced Settings" exposes Crash Telemetry opt-out, Iran VPN Bypass,
-///   Smart Relay (ADR-013) status, and optional deep engine preferences.
+/// - Displays 2 options per row on desktop (>= 640px) and adapts to 1 column on narrow/mobile screens
+/// - Crisp high-contrast OFF switches clearly distinguishable from truly disabled options
 class InjaSettingsView extends StatelessWidget {
   final InjaAppController controller;
   final VoidCallback onBack;
@@ -95,255 +94,284 @@ class InjaSettingsView extends StatelessWidget {
                 ],
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
 
-            // Scrollable Simple + Advanced Settings cards
+            // Scrollable Two-Column Simple + Advanced Settings
             Expanded(
-              child: ListView(
-                padding: const EdgeInsets.only(bottom: 12),
-                children: [
-                  // 1. General & Startup
-                  _sectionCard(
-                    p: p,
-                    icon: Icons.bolt_rounded,
-                    title: isFa ? 'تنظیمات پایه و اجرای روزمره' : 'Everyday Basics & Startup',
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final twoCols = constraints.maxWidth >= 620;
+                  return ListView(
+                    key: const ValueKey('settings_list_view'),
+                    padding: const EdgeInsets.only(bottom: 12),
                     children: [
-                      _switchTile(
+                      // 1. General, Startup & Recording
+                      _sectionCard(
                         p: p,
+                        icon: Icons.bolt_rounded,
                         title: isFa
-                            ? 'اجرای خودکار همراه با روشن شدن ویندوز'
-                            : 'Start automatically with Windows',
-                        subtitle: isFa
-                            ? 'آماده بودن سرویس پس‌زمینه برای اتصال سریع'
-                            : 'Keep background service ready on system boot',
-                        value: st.startWithWindows,
-                        enabled: !controller.isPortable,
-                        onChanged: (v) => controller.updateSettings(
-                          st.copyWith(startWithWindows: v),
-                        ),
-                      ),
-                      _divider(p),
-                      _switchTile(
-                        p: p,
-                        title: isFa
-                            ? 'انتقال به سیستم‌تری هنگام بستن پنجره'
-                            : 'Minimize to System Tray on close',
-                        subtitle: isFa
-                            ? 'کلیک روی ضربدر پنجره را مخفی می‌کند تا ریموت قطع نشود'
-                            : 'Keep inJaDesk running quietly in background',
-                        value: st.closeToTray,
-                        onChanged: (v) => controller.updateSettings(
-                          st.copyWith(closeToTray: v),
-                        ),
-                      ),
-                      _divider(p),
-                      _switchTile(
-                        p: p,
-                        title: isFa
-                            ? 'قفل خودکار ویندوز پس از قطع اتصال ریموت'
-                            : 'Lock Windows automatically when remote session ends',
-                        subtitle: isFa
-                            ? 'افزایش امنیت سیستم در محیط‌های کاری و اداری'
-                            : 'Automatically engage Windows lock screen after disconnect',
-                        value: st.lockWindowsOnDisconnect,
-                        onChanged: (v) => controller.updateSettings(
-                          st.copyWith(lockWindowsOnDisconnect: v),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-
-                  // 2. Recording & Screenshots (inJa Record & inJa Screen)
-                  _sectionCard(
-                    p: p,
-                    icon: Icons.videocam_outlined,
-                    title: isFa ? 'ضبط جلسه و اسکرین‌شات' : 'Session Recording & Screenshots',
-                    children: [
-                      _switchTile(
-                        p: p,
-                        title: isFa
-                            ? 'ضبط خودکار همه نشست‌های ریموت'
-                            : 'Auto-record all remote sessions',
-                        subtitle: isFa
-                            ? 'ذخیره خودکار ویدیو با هاله زرد موس و کلیک قرمز'
-                            : 'Automatically save MP4 recordings with cursor/click halo',
-                        value: st.autoRecordSessions,
-                        onChanged: (v) => controller.updateSettings(
-                          st.copyWith(autoRecordSessions: v),
-                        ),
-                      ),
-                      _divider(p),
-                      _pathRow(
-                        p: p,
-                        isFa: isFa,
-                        label: isFa ? 'مسیر ذخیره ضبط‌ها (inJa Record)' : 'Recordings Folder (inJa Record)',
-                        path: st.recordDirectory,
-                        onPick: () async {
-                          final picked = await onPickDirectory?.call(st.recordDirectory);
-                          if (picked != null && picked.isNotEmpty) {
-                            controller.updateSettings(st.copyWith(recordDirectory: picked));
-                          }
-                        },
-                      ),
-                      _divider(p),
-                      _pathRow(
-                        p: p,
-                        isFa: isFa,
-                        label: isFa ? 'مسیر ذخیره اسکرین‌شات‌ها (inJa Screen)' : 'Screenshots Folder (inJa Screen)',
-                        path: st.screenshotDirectory,
-                        onPick: () async {
-                          final picked = await onPickDirectory?.call(st.screenshotDirectory);
-                          if (picked != null && picked.isNotEmpty) {
-                            controller.updateSettings(st.copyWith(screenshotDirectory: picked));
-                          }
-                        },
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-
-                  // 3. Privacy-by-Default Overrides
-                  _sectionCard(
-                    p: p,
-                    icon: Icons.shield_outlined,
-                    title: isFa
-                        ? 'سیاست پیش‌فرض صدا، میکروفون و وبکم'
-                        : 'Default Audio, Microphone & Webcam Policy',
-                    children: [
-                      _switchTile(
-                        p: p,
-                        title: isFa ? 'همیشه اجازه صدای خروجی (اسپیکر)' : 'Always allow speaker output',
-                        subtitle: isFa
-                            ? 'پیش‌فرض امن: خاموش در هر نشست جدید'
-                            : 'Safe default: OFF on every new session',
-                        value: st.alwaysAllowSpeaker,
-                        onChanged: (v) => controller.updateSettings(
-                          st.copyWith(alwaysAllowSpeaker: v),
-                        ),
-                      ),
-                      _divider(p),
-                      _switchTile(
-                        p: p,
-                        title: isFa ? 'همیشه اجازه میکروفون' : 'Always allow microphone',
-                        subtitle: isFa
-                            ? 'پیش‌فرض امن: خاموش همراه با تایید کاربر'
-                            : 'Safe default: OFF with confirmation dialog',
-                        value: st.alwaysAllowMic,
-                        onChanged: (v) => controller.updateSettings(
-                          st.copyWith(alwaysAllowMic: v),
-                        ),
-                      ),
-                      _divider(p),
-                      _switchTile(
-                        p: p,
-                        title: isFa ? 'همیشه اجازه وبکم' : 'Always allow webcam',
-                        subtitle: isFa
-                            ? 'پیش‌فرض امن: خاموش و بازگشت خودکار پس از پایان نشست'
-                            : 'Safe default: OFF and auto-reset on session end',
-                        value: st.alwaysAllowWebcam,
-                        onChanged: (v) => controller.updateSettings(
-                          st.copyWith(alwaysAllowWebcam: v),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-
-                  // 4. Advanced Settings Toggle (Spec §8 & §10.2)
-                  InjaTheme.glassCard(
-                    palette: p,
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                    child: Column(
-                      children: [
-                        InkWell(
-                          key: const ValueKey('settings_advanced_toggle'),
-                          borderRadius: BorderRadius.circular(10),
-                          onTap: () => controller.updateSettings(
-                            st.copyWith(showAdvanced: !st.showAdvanced),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(Icons.engineering_rounded, color: p.indigo, size: 19),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  isFa ? 'تنظیمات پیشرفته' : 'Advanced Settings',
-                                  style: TextStyle(
-                                    fontFamily: InjaTheme.fontFamilyFa,
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: p.fg,
-                                  ),
-                                ),
+                            ? 'تنظیمات پایه، اجرای روزمره و ضبط جلسه'
+                            : 'Everyday Basics, Startup & Recording',
+                        child: _twoColumnGrid(
+                          twoCols: twoCols,
+                          items: [
+                            _switchTile(
+                              p: p,
+                              title: isFa
+                                  ? 'اجرای خودکار همراه با روشن شدن ویندوز'
+                                  : 'Start automatically with Windows',
+                              subtitle: isFa
+                                  ? 'آماده بودن سرویس پس‌زمینه برای اتصال سریع'
+                                  : 'Keep background service ready on boot',
+                              value: st.startWithWindows,
+                              enabled: !controller.isPortable,
+                              onChanged: (v) => controller.updateSettings(
+                                st.copyWith(startWithWindows: v),
                               ),
-                              Icon(
-                                st.showAdvanced
-                                    ? Icons.keyboard_arrow_up_rounded
-                                    : Icons.keyboard_arrow_down_rounded,
-                                color: p.fgMuted,
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (st.showAdvanced) ...[
-                          const SizedBox(height: 10),
-                          _divider(p),
-                          _switchTile(
-                            p: p,
-                            key: const ValueKey('adv_crash_telemetry_switch'),
-                            title: isFa
-                                ? 'ارسال خودکار گزارش خطاهای فنی (Crash Telemetry)'
-                                : 'Send anonymous technical crash reports',
-                            subtitle: isFa
-                                ? 'صرفاً شامل Stack Trace و نسخه برنامه — بدون هیچ داده شخصی یا رمز'
-                                : 'Stack trace & version only — strictly zero personal data or passwords',
-                            value: st.crashTelemetryEnabled,
-                            onChanged: (v) => controller.updateSettings(
-                              st.copyWith(crashTelemetryEnabled: v),
                             ),
-                          ),
-                          _divider(p),
-                          _switchTile(
-                            p: p,
-                            title: isFa
-                                ? 'بایپس هوشمند شبکه ایران هنگام روشن بودن VPN'
-                                : 'Smart Iran direct route bypass when VPN is active',
-                            subtitle: isFa
-                                ? 'کاهش چشمگیر پینگ بین سیستم‌های داخل ایران (ADR-016)'
-                                : 'Reduces latency dramatically for domestic peer connections',
-                            value: st.iranVpnBypassEnabled,
-                            onChanged: (v) => controller.updateSettings(
-                              st.copyWith(iranVpnBypassEnabled: v),
-                            ),
-                          ),
-                          if (onOpenLegacyExpertSettings != null) ...[
-                            _divider(p),
-                            Align(
-                              alignment: isFa ? Alignment.centerRight : Alignment.centerLeft,
-                              child: TextButton.icon(
-                                onPressed: onOpenLegacyExpertSettings,
-                                icon: Icon(Icons.settings_applications_outlined,
-                                    size: 16, color: p.indigo),
-                                label: Text(
-                                  isFa
-                                      ? 'تنظیمات تخصصی کدک، شبکه و پروکسی'
-                                      : 'Expert Codec, Network & Proxy Options',
-                                  style: TextStyle(
-                                    fontFamily: InjaTheme.fontFamilyFa,
-                                    fontSize: 12,
-                                    color: p.indigo,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
+                            _switchTile(
+                              p: p,
+                              title: isFa
+                                  ? 'انتقال به سیستم‌تری هنگام بستن پنجره'
+                                  : 'Minimize to System Tray on close',
+                              subtitle: isFa
+                                  ? 'مخفی شدن پنجره بدون قطع شدن نشست ریموت'
+                                  : 'Keep running quietly in background',
+                              value: st.closeToTray,
+                              onChanged: (v) => controller.updateSettings(
+                                st.copyWith(closeToTray: v),
                               ),
+                            ),
+                            _switchTile(
+                              p: p,
+                              title: isFa
+                                  ? 'قفل خودکار ویندوز پس از قطع اتصال'
+                                  : 'Lock Windows when remote ends',
+                              subtitle: isFa
+                                  ? 'افزایش امنیت سیستم در محیط‌های کاری'
+                                  : 'Engage Windows lock screen on disconnect',
+                              value: st.lockWindowsOnDisconnect,
+                              onChanged: (v) => controller.updateSettings(
+                                st.copyWith(lockWindowsOnDisconnect: v),
+                              ),
+                            ),
+                            _switchTile(
+                              p: p,
+                              title: isFa
+                                  ? 'ضبط خودکار همه نشست‌های ریموت'
+                                  : 'Auto-record all remote sessions',
+                              subtitle: isFa
+                                  ? 'ذخیره خودکار ویدیو با هاله موس و کلیک'
+                                  : 'Save MP4 recordings with cursor halo',
+                              value: st.autoRecordSessions,
+                              onChanged: (v) => controller.updateSettings(
+                                st.copyWith(autoRecordSessions: v),
+                              ),
+                            ),
+                            _pathTile(
+                              p: p,
+                              isFa: isFa,
+                              label: isFa
+                                  ? 'مسیر ذخیره ضبط‌ها (inJa Record)'
+                                  : 'Recordings Folder (inJa Record)',
+                              path: st.recordDirectory,
+                              onPick: () async {
+                                final picked =
+                                    await onPickDirectory?.call(st.recordDirectory);
+                                if (picked != null && picked.isNotEmpty) {
+                                  controller.updateSettings(
+                                    st.copyWith(recordDirectory: picked),
+                                  );
+                                }
+                              },
+                            ),
+                            _pathTile(
+                              p: p,
+                              isFa: isFa,
+                              label: isFa
+                                  ? 'مسیر ذخیره اسکرین‌شات‌ها (inJa Screen)'
+                                  : 'Screenshots Folder (inJa Screen)',
+                              path: st.screenshotDirectory,
+                              onPick: () async {
+                                final picked = await onPickDirectory
+                                    ?.call(st.screenshotDirectory);
+                                if (picked != null && picked.isNotEmpty) {
+                                  controller.updateSettings(
+                                    st.copyWith(screenshotDirectory: picked),
+                                  );
+                                }
+                              },
                             ),
                           ],
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+
+                      // 2. Privacy-by-Default Overrides
+                      _sectionCard(
+                        p: p,
+                        icon: Icons.shield_outlined,
+                        title: isFa
+                            ? 'سیاست پیش‌فرض صدا، میکروفون و وبکم'
+                            : 'Default Audio, Microphone & Webcam Policy',
+                        child: _twoColumnGrid(
+                          twoCols: twoCols,
+                          items: [
+                            _switchTile(
+                              p: p,
+                              title: isFa
+                                  ? 'همیشه اجازه صدای خروجی (اسپیکر)'
+                                  : 'Always allow speaker output',
+                              subtitle: isFa
+                                  ? 'پیش‌فرض امن: خاموش در هر نشست جدید'
+                                  : 'Safe default: OFF on every new session',
+                              value: st.alwaysAllowSpeaker,
+                              onChanged: (v) => controller.updateSettings(
+                                st.copyWith(alwaysAllowSpeaker: v),
+                              ),
+                            ),
+                            _switchTile(
+                              p: p,
+                              title: isFa
+                                  ? 'همیشه اجازه میکروفون'
+                                  : 'Always allow microphone',
+                              subtitle: isFa
+                                  ? 'پیش‌فرض امن: خاموش همراه با تایید کاربر'
+                                  : 'Safe default: OFF with confirmation',
+                              value: st.alwaysAllowMic,
+                              onChanged: (v) => controller.updateSettings(
+                                st.copyWith(alwaysAllowMic: v),
+                              ),
+                            ),
+                            _switchTile(
+                              p: p,
+                              title: isFa
+                                  ? 'همیشه اجازه وبکم'
+                                  : 'Always allow webcam',
+                              subtitle: isFa
+                                  ? 'پیش‌فرض امن: خاموش و بازگشت پس از پایان نشست'
+                                  : 'Safe default: OFF and auto-reset on end',
+                              value: st.alwaysAllowWebcam,
+                              onChanged: (v) => controller.updateSettings(
+                                st.copyWith(alwaysAllowWebcam: v),
+                              ),
+                            ),
+                            _privacyInfoTile(p: p, isFa: isFa),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+
+                      // 3. Advanced Settings Toggle (Spec §8 & §10.2)
+                      InjaTheme.glassCard(
+                        palette: p,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 11,
+                        ),
+                        child: Column(
+                          children: [
+                            InkWell(
+                              key: const ValueKey('settings_advanced_toggle'),
+                              borderRadius: BorderRadius.circular(10),
+                              onTap: () => controller.updateSettings(
+                                st.copyWith(showAdvanced: !st.showAdvanced),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(Icons.engineering_rounded,
+                                      color: p.indigo, size: 19),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      isFa
+                                          ? 'تنظیمات پیشرفته'
+                                          : 'Advanced Settings',
+                                      style: TextStyle(
+                                        fontFamily: InjaTheme.fontFamilyFa,
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: p.fg,
+                                      ),
+                                    ),
+                                  ),
+                                  Icon(
+                                    st.showAdvanced
+                                        ? Icons.keyboard_arrow_up_rounded
+                                        : Icons.keyboard_arrow_down_rounded,
+                                    color: p.fgMuted,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (st.showAdvanced) ...[
+                              const SizedBox(height: 10),
+                              _twoColumnGrid(
+                                twoCols: twoCols,
+                                items: [
+                                  _switchTile(
+                                    p: p,
+                                    key: const ValueKey('adv_crash_telemetry_switch'),
+                                    title: isFa
+                                        ? 'ارسال خودکار گزارش خطاهای فنی'
+                                        : 'Send anonymous crash reports',
+                                    subtitle: isFa
+                                        ? 'صرفاً Stack Trace و نسخه — بدون داده شخصی یا رمز'
+                                        : 'Stack trace & version only — zero personal data',
+                                    value: st.crashTelemetryEnabled,
+                                    onChanged: (v) => controller.updateSettings(
+                                      st.copyWith(crashTelemetryEnabled: v),
+                                    ),
+                                  ),
+                                  _switchTile(
+                                    p: p,
+                                    title: isFa
+                                        ? 'بایپس هوشمند شبکه ایران هنگام VPN'
+                                        : 'Smart Iran route bypass with VPN',
+                                    subtitle: isFa
+                                        ? 'کاهش چشمگیر پینگ بین سیستم‌های داخل ایران'
+                                        : 'Reduces latency for domestic peer links',
+                                    value: st.iranVpnBypassEnabled,
+                                    onChanged: (v) => controller.updateSettings(
+                                      st.copyWith(iranVpnBypassEnabled: v),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (onOpenLegacyExpertSettings != null) ...[
+                                const SizedBox(height: 8),
+                                Align(
+                                  alignment: isFa
+                                      ? Alignment.centerRight
+                                      : Alignment.centerLeft,
+                                  child: TextButton.icon(
+                                    onPressed: onOpenLegacyExpertSettings,
+                                    icon: Icon(
+                                      Icons.settings_applications_outlined,
+                                      size: 16,
+                                      color: p.indigo,
+                                    ),
+                                    label: Text(
+                                      isFa
+                                          ? 'تنظیمات تخصصی کدک، شبکه و پروکسی'
+                                          : 'Expert Codec, Network & Proxy Options',
+                                      style: TextStyle(
+                                        fontFamily: InjaTheme.fontFamilyFa,
+                                        fontSize: 12,
+                                        color: p.indigo,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
           ],
@@ -352,15 +380,52 @@ class InjaSettingsView extends StatelessWidget {
     );
   }
 
+  /// Arranges [items] in clean 2-per-row pairs on desktop and 1-per-row on narrow screens.
+  Widget _twoColumnGrid({
+    required bool twoCols,
+    required List<Widget> items,
+  }) {
+    if (!twoCols) {
+      return Column(
+        children: [
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0) const SizedBox(height: 8),
+            items[i],
+          ],
+        ],
+      );
+    }
+    final rows = <Widget>[];
+    for (var i = 0; i < items.length; i += 2) {
+      final hasRight = i + 1 < items.length;
+      rows.add(
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: items[i]),
+              const SizedBox(width: 10),
+              Expanded(child: hasRight ? items[i + 1] : const SizedBox.shrink()),
+            ],
+          ),
+        ),
+      );
+      if (i + 2 < items.length) {
+        rows.add(const SizedBox(height: 8));
+      }
+    }
+    return Column(children: rows);
+  }
+
   Widget _sectionCard({
     required InjaPalette p,
     required IconData icon,
     required String title,
-    required List<Widget> children,
+    required Widget child,
   }) {
     return InjaTheme.glassCard(
       palette: p,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      padding: const EdgeInsets.fromLTRB(14, 11, 14, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -381,11 +446,84 @@ class InjaSettingsView extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          ...children,
+          const SizedBox(height: 9),
+          child,
         ],
       ),
     );
+  }
+
+  /// High-contrast interactive toggle pill that stays unmistakably interactive when OFF
+  /// (clear medium-slate track + visible border + crisp white thumb with subtle indicator)
+  /// vs clearly faded when truly disabled.
+  Widget _buildClearSwitch({
+    Key? key,
+    required InjaPalette p,
+    required bool value,
+    required bool enabled,
+    required ValueChanged<bool> onChanged,
+  }) {
+    final isDark = p.brightness == Brightness.dark;
+    final trackColor = value
+        ? p.violet
+        : (isDark ? const Color(0xFF475569) : const Color(0xFF94A3B8));
+    final trackBorder = value
+        ? p.violet
+        : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B));
+    final thumbColor = Colors.white;
+
+    final toggle = Semantics(
+      toggled: value,
+      enabled: enabled,
+      child: GestureDetector(
+        key: key,
+        onTap: enabled ? () => onChanged(!value) : null,
+        child: MouseRegion(
+          cursor: enabled
+              ? SystemMouseCursors.click
+              : SystemMouseCursors.forbidden,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            width: 48,
+            height: 26,
+            padding: const EdgeInsets.all(2.5),
+            decoration: BoxDecoration(
+              color: trackColor,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: trackBorder, width: 1.4),
+            ),
+            child: AnimatedAlign(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              alignment: value ? Alignment.centerRight : Alignment.centerLeft,
+              child: Container(
+                width: 19,
+                height: 19,
+                decoration: BoxDecoration(
+                  color: thumbColor,
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(isDark ? 0.42 : 0.24),
+                      blurRadius: 4,
+                      offset: const Offset(0, 1.5),
+                    ),
+                  ],
+                ),
+                child: Icon(
+                  value ? Icons.check_rounded : Icons.remove_rounded,
+                  size: 12,
+                  color: value ? p.violet : const Color(0xFF64748B),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    return enabled ? toggle : Opacity(opacity: 0.42, child: toggle);
   }
 
   Widget _switchTile({
@@ -397,67 +535,100 @@ class InjaSettingsView extends StatelessWidget {
     required ValueChanged<bool> onChanged,
     bool enabled = true,
   }) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontFamily: InjaTheme.fontFamilyFa,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                    color: enabled ? p.fg : p.fgMuted,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: TextStyle(
-                    fontFamily: InjaTheme.fontFamilyFa,
-                    fontSize: 11,
-                    color: p.fgMuted,
-                  ),
-                ),
-              ],
+    final isDark = p.brightness == Brightness.dark;
+    return Material(
+      color: isDark ? p.bgSubtle.withOpacity(0.85) : p.surface,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: enabled ? () => onChanged(!value) : null,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: value
+                  ? p.violet.withOpacity(isDark ? 0.55 : 0.35)
+                  : p.borderStrong.withOpacity(isDark ? 0.7 : 0.85),
             ),
           ),
-          Switch(
-            key: key,
-            value: value,
-            activeColor: p.violet,
-            onChanged: enabled ? onChanged : null,
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: InjaTheme.fontFamilyFa,
+                        fontSize: 12.2,
+                        fontWeight: FontWeight.w800,
+                        color: enabled ? p.fg : p.fgMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: InjaTheme.fontFamilyFa,
+                        fontSize: 10.6,
+                        color: p.fgMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              _buildClearSwitch(
+                key: key,
+                p: p,
+                value: value,
+                enabled: enabled,
+                onChanged: onChanged,
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
 
-  Widget _pathRow({
+  Widget _pathTile({
     required InjaPalette p,
     required bool isFa,
     required String label,
     required String path,
     required VoidCallback onPick,
   }) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
+    final isDark = p.brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+      decoration: BoxDecoration(
+        color: isDark ? p.bgSubtle.withOpacity(0.85) : p.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.borderStrong.withOpacity(isDark ? 0.7 : 0.85)),
+      ),
       child: Row(
         children: [
           Expanded(
             child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontFamily: InjaTheme.fontFamilyFa,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
                     color: p.fg,
                   ),
                 ),
@@ -466,10 +637,11 @@ class InjaSettingsView extends StatelessWidget {
                   textDirection: TextDirection.ltr,
                   child: Text(
                     path,
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontFamily: 'monospace',
-                      fontSize: 11.5,
+                      fontSize: 10.8,
                       color: p.fgMuted,
                     ),
                   ),
@@ -482,15 +654,18 @@ class InjaSettingsView extends StatelessWidget {
             onPressed: onPick,
             style: OutlinedButton.styleFrom(
               side: BorderSide(color: p.borderStrong),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+              minimumSize: const Size(0, 30),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
-            icon: Icon(Icons.folder_open_rounded, size: 15, color: p.violet),
+            icon: Icon(Icons.folder_open_rounded, size: 14, color: p.violet),
             label: Text(
-              isFa ? 'تغییر مسیر' : 'Browse',
+              isFa ? 'تغییر' : 'Browse',
               style: TextStyle(
                 fontFamily: InjaTheme.fontFamilyFa,
-                fontSize: 11.5,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
                 color: p.fg,
               ),
             ),
@@ -500,5 +675,34 @@ class InjaSettingsView extends StatelessWidget {
     );
   }
 
-  Widget _divider(InjaPalette p) => Divider(height: 12, color: p.border);
+  Widget _privacyInfoTile({required InjaPalette p, required bool isFa}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+      decoration: BoxDecoration(
+        color: p.emeraldSoft,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.emerald.withOpacity(0.35)),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.verified_user_rounded, size: 18, color: p.emerald),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              isFa
+                  ? 'حریم خصوصی پیش‌فرض: در پایان هر نشست ریموت، صدا، میکروفون و وبکم خودکار خاموش می‌شوند.'
+                  : 'Privacy by Default: speaker, mic & webcam auto-reset to OFF when every session ends.',
+              style: TextStyle(
+                fontFamily: InjaTheme.fontFamilyFa,
+                fontSize: 10.8,
+                fontWeight: FontWeight.w600,
+                color: p.fgSecondary,
+                height: 1.45,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

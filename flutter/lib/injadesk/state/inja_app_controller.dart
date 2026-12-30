@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:flutter_hbb/injadesk/features.dart';
 import 'package:flutter_hbb/injadesk/i18n/inja_strings.dart';
 import 'package:flutter_hbb/injadesk/services/inja_api_service.dart';
 import 'package:flutter_hbb/injadesk/utils/damm.dart';
@@ -19,6 +20,7 @@ class InjaTargetVerification {
   final TargetInputKind kind;
   final bool tick1ValidStructure;
   final bool tick2CheckingOnline;
+  final bool tick2Checked;
   final bool tick2Online;
   final String? resolvedNumericId;
   final String? resolvedDisplayHint;
@@ -28,6 +30,7 @@ class InjaTargetVerification {
     this.kind = TargetInputKind.empty,
     this.tick1ValidStructure = false,
     this.tick2CheckingOnline = false,
+    this.tick2Checked = false,
     this.tick2Online = false,
     this.resolvedNumericId,
     this.resolvedDisplayHint,
@@ -256,6 +259,7 @@ class InjaAppController extends ChangeNotifier {
       _myNumericId.isNotEmpty ? formatGroupedNumericId(_myNumericId) : '';
   bool get isVanityPaid => _isVanityPaid;
   String? get myVisibleAliasPhrase {
+    if (!InjaFeatures.phraseAliasEnabled) return null; // SUSPENDED_PHRASE_ALIAS
     if (!_isLoggedIn || _isPortable) return null;
     final raw = _myAliasPhraseFa;
     if (raw == null || raw.trim().isEmpty) return null;
@@ -591,6 +595,7 @@ class InjaAppController extends ChangeNotifier {
       kind: kind,
       tick1ValidStructure: tick1,
       tick2CheckingOnline: tick1,
+      tick2Checked: false,
       tick2Online: false,
       resolvedNumericId: kind == TargetInputKind.numericValid10 ||
               kind == TargetInputKind.numericValidVanity
@@ -622,7 +627,10 @@ class InjaAppController extends ChangeNotifier {
         if (res != null && res.valid) {
           resolvedId = res.numericId.isNotEmpty ? res.numericId : resolvedId;
           online = res.isOnline;
-          hint = res.deviceName ?? (!res.isGuest ? res.aliasPhraseFa : null);
+          hint = res.deviceName ??
+              (InjaFeatures.phraseAliasEnabled && !res.isGuest
+                  ? res.aliasPhraseFa
+                  : null);
           if (!online && resolvedId != null && queryPeerOnlineOverride != null) {
             online = await queryPeerOnlineOverride!(resolvedId);
           }
@@ -640,6 +648,7 @@ class InjaAppController extends ChangeNotifier {
       kind: kind,
       tick1ValidStructure: true,
       tick2CheckingOnline: false,
+      tick2Checked: true,
       tick2Online: online,
       resolvedNumericId: resolvedId,
       resolvedDisplayHint: hint,

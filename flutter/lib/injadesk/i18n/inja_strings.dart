@@ -4,6 +4,7 @@
 library injadesk_strings;
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter_hbb/injadesk/features.dart';
 
 enum InjaLang { fa, en }
 
@@ -16,9 +17,31 @@ class InjaStrings {
   TextDirection get direction => isRtl ? TextDirection.rtl : TextDirection.ltr;
 
   String t(String key) {
+    if (!InjaFeatures.phraseAliasEnabled) {
+      final suspendedMap = lang == InjaLang.fa ? _faSuspendedAlias : _enSuspendedAlias;
+      final override = suspendedMap[key];
+      if (override != null) return override;
+    }
     final map = lang == InjaLang.fa ? _fa : _en;
     return map[key] ?? _en[key] ?? key;
   }
+
+  /// SUSPENDED_PHRASE_ALIAS: Clean 10-digit-only overrides active while 3-word phrases are suspended.
+  static const Map<String, String> _faSuspendedAlias = {
+    'target_input_placeholder': '36 12 48 75 70',
+    'target_input_hint': 'محل ورود کد مقصد',
+    'quick_share_qr_hint': 'اسکن با اپلیکیشن اینجادسک (شامل کد ۱۰ رقمی و رمز موقت)',
+    'quick_share_email_sub': 'شامل QR کد + شناسه ۱۰ رقمی + رمز',
+    'quick_share_sms_sub': 'شامل شناسه ۱۰ رقمی + رمز موقت',
+  };
+
+  static const Map<String, String> _enSuspendedAlias = {
+    'target_input_placeholder': '36 12 48 75 70',
+    'target_input_hint': 'Enter Target Device ID',
+    'quick_share_qr_hint': 'Scan with inJaDesk (encodes 10-digit ID & password)',
+    'quick_share_email_sub': 'Includes QR code + 10-Digit ID + Password',
+    'quick_share_sms_sub': 'Includes 10-Digit ID + Password only',
+  };
 
   static const Map<String, String> _fa = {
     'app_name': 'اینجادسک',
@@ -66,6 +89,13 @@ class InjaStrings {
     'connect_btn': 'اتصال ریموت',
     'tick_valid_code': 'ساختار کد معتبر است',
     'tick_peer_online': 'دستگاه مقصد آنلاین است',
+    'code_verify_idle': 'صحت سنجی کد',
+    'code_verify_valid': 'کد معتبر است',
+    'code_verify_invalid': 'کد صحیح نمیباشد',
+    'peer_status_idle': 'وضعیت آنلاین بودن کاربر مقصد',
+    'peer_status_checking': 'در حال بررسی وضعیت کاربر مقصد...',
+    'peer_status_online': 'کاربر مقصد آنلاین است',
+    'peer_status_offline': 'کاربر مقصد آفلاین است',
 
     // Privacy Controls (Spec §7.3)
     'privacy_speaker': 'صدای خروجی',
@@ -217,6 +247,13 @@ class InjaStrings {
     'connect_btn': 'Connect',
     'tick_valid_code': 'Valid ID format',
     'tick_peer_online': 'Remote device is online',
+    'code_verify_idle': 'Code validation',
+    'code_verify_valid': 'Code is valid',
+    'code_verify_invalid': 'Code is invalid',
+    'peer_status_idle': 'Remote user online status',
+    'peer_status_checking': 'Checking remote user status...',
+    'peer_status_online': 'Remote user is online',
+    'peer_status_offline': 'Remote user is offline',
 
     // Privacy Controls
     'privacy_speaker': 'Speaker',

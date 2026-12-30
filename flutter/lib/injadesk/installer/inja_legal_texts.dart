@@ -3,6 +3,7 @@
 /// users can read the full text offline prior to installation (Spec §3 & §6.3).
 library injadesk_legal_texts;
 
+import 'package:flutter_hbb/injadesk/features.dart';
 import 'package:flutter_hbb/injadesk/i18n/inja_strings.dart';
 
 class InjaLegalTexts {
@@ -10,8 +11,39 @@ class InjaLegalTexts {
       ? 'قوانین، موافقتنامه کاربری و سیاست حریم خصوصی اینجادسک'
       : 'inJaDesk User Agreement, Terms of Service & Privacy Policy';
 
-  static String fullText(InjaLang lang) =>
-      lang == InjaLang.fa ? _faLegal : _enLegal;
+  static String fullText(InjaLang lang) {
+    final base = lang == InjaLang.fa ? _faLegal : _enLegal;
+    if (InjaFeatures.phraseAliasEnabled) return base;
+    // SUSPENDED_PHRASE_ALIAS: remove 3-word alias wording while feature is dormant
+    if (lang == InjaLang.fa) {
+      return base
+          .replaceFirst(
+            '۵. شناسه ۱۰ رقمی، عبارت سه‌کلمه‌ای و سیاست نگهداری داده‌ها',
+            '۵. شناسه ۱۰ رقمی و سیاست نگهداری داده‌ها',
+          )
+          .replaceFirst(
+            '• هر نصب استاندارد اینجادسک یک شناسه عددی ۱۰ رقمی غیررند (مجهز به رقم کنترلی ضد خطای تایپ) و یک عبارت سه‌کلمه‌ای فارسی یکتا دریافت می‌کند. تا پیش از ورود به حساب کاربری، عبارت سه‌کلمه‌ای شما به‌صورت کامل مخفی می‌ماند.',
+            '• هر نصب استاندارد اینجادسک یک شناسه عددی ۱۰ رقمی یکتا و غیررند (مجهز به رقم کنترلی ضد خطای تایپ) دریافت می‌کند.',
+          )
+          .replaceFirst(
+            'شناسه‌های ویژه و عبارات خریداری‌شده از این قاعده مستثنی بوده و مادام‌العمر محفوظ می‌مانند.',
+            'شناسه‌های ویژه از این قاعده مستثنی بوده و مادام‌العمر محفوظ می‌مانند.',
+          );
+    }
+    return base
+        .replaceFirst(
+          '5. 10-Digit ID, 3-Word Alias & Data Retention Policy',
+          '5. 10-Digit ID & Data Retention Policy',
+        )
+        .replaceFirst(
+          '• Each standard installation receives a checksummed, non-vanity 10-digit ID paired with a unique 3-word Persian alias. For unauthenticated (guest) installations, the 3-word alias remains strictly hidden.',
+          '• Each standard installation receives a unique checksummed, non-vanity 10-digit ID.',
+        )
+        .replaceFirst(
+          'paid vanity IDs and custom aliases are permanently exempt.',
+          'paid vanity IDs are permanently exempt.',
+        );
+  }
 
   static const String _faLegal = r'''
 موافقتنامه کاربری، شرایط استفاده و سیاست امنیت و حریم خصوصی نرم‌افزار اینجادسک (نسخه ۱.۰ — ۱۴۰۵)

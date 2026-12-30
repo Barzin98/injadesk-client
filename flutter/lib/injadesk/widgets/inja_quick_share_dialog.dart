@@ -90,9 +90,15 @@ class _InjaQuickShareDialogState extends State<InjaQuickShareDialog> {
     Clipboard.setData(ClipboardData(text: buf.toString()));
     setState(() {
       _statusIsError = false;
-      _statusMessage = isFa
-          ? 'کد، عبارت و رمز موقت به‌صورت یکجا در کلیپ‌بورد کپی شدند.'
-          : 'ID, phrase, and password copied to clipboard.';
+      if (alias != null && alias.isNotEmpty) {
+        _statusMessage = isFa
+            ? 'کد، عبارت و رمز موقت به‌صورت یکجا در کلیپ‌بورد کپی شدند.'
+            : 'ID, phrase, and password copied to clipboard.';
+      } else {
+        _statusMessage = isFa
+            ? 'کد ۱۰ رقمی و رمز موقت به‌صورت یکجا در کلیپ‌بورد کپی شدند.'
+            : '10-digit ID and temporary password copied to clipboard.';
+      }
     });
   }
 
