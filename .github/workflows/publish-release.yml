@@ -1,0 +1,62 @@
+name: Publish Client Release (from Build Run)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v2.1)"
+        required: true
+        type: string
+        default: "v2.1"
+      run_id:
+        description: "Source GitHub Actions run ID containing built artifacts"
+        required: true
+        type: string
+      title:
+        description: "Release title"
+        required: true
+        type: string
+        default: "inJaDesk Windows v2.1 (Setup + Portable)"
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download built artifacts from run ${{ inputs.run_id }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p release-assets
+          gh run download "${{ inputs.run_id }}" \
+            --repo "${{ github.repository }}" \
+            -n injadesk-windows-setup \
+            -n injadesk-windows-portable \
+            --dir release-assets
+          ls -laR release-assets
+
+      - name: Verify SHA-256 checksums before publishing
+        run: |
+          (cd release-assets/injadesk-windows-setup && sha256sum -c *.sha256)
+          (cd release-assets/injadesk-windows-portable && sha256sum -c *.sha256)
+
+      - name: Create or update GitHub Release ${{ inputs.tag }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p flat-assets
+          cp release-assets/injadesk-windows-setup/* flat-assets/
+          cp release-assets/injadesk-windows-portable/* flat-assets/
+          if gh release view "${{ inputs.tag }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "${{ inputs.tag }}" flat-assets/* --repo "${{ github.repository }}" --clobber
+          else
+            gh release create "${{ inputs.tag }}" flat-assets/* \
+              --repo "${{ github.repository }}" \
+              --target injadesk-main \
+              --title "${{ inputs.title }}" \
+              --notes "Official inJaDesk release ${{ inputs.tag }} built from run ${{ inputs.run_id }} with verified SHA-256 checksums."
+          fi
+          gh release view "${{ inputs.tag }}" --repo "${{ github.repository }}" --json tagName,assets --jq '{tagName, assets: [.assets[] | {name, size, url}]}'
