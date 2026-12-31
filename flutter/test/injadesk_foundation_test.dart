@@ -145,8 +145,8 @@ void main() {
       expect(dark.brightness, equals(Brightness.dark));
       expect(light.colorScheme.primary, equals(InjaPalette.light.violet));
       expect(dark.colorScheme.secondary, equals(InjaPalette.dark.cyan));
-      expect(kInjaDeskDisplayVersion, equals('2.3'));
-      expect(kInjaDeskBinaryVersion, equals('2.3.0.0'));
+      expect(kInjaDeskDisplayVersion, equals('2.4'));
+      expect(kInjaDeskBinaryVersion, equals('2.4.0.0'));
       expect(InjaTheme.fontFamilyHeadingFa, equals('Estedad'));
       expect(InjaTheme.fontFamilyCode, equals('JetBrainsMono'));
     });
