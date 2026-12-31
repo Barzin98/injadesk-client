@@ -135,7 +135,7 @@ void main() {
         valid: true,
         numericId: peerId,
         formattedId: formatGroupedNumericId(peerId),
-        isOnline: true,
+        isOnline: false,
         isGuest: true,
       ),
     );
@@ -147,6 +147,7 @@ void main() {
 
     expect(ctrl.collectTrackedPeerIds(), contains(peerId));
     expect(ctrl.recentPeers.first.isOnline, isTrue);
+    ctrl.applyLiveOnlineStates(onlines: {peerId}, offlines: const {});
     expect(ctrl.target.tick2Online, isTrue);
 
     var notifications = 0;

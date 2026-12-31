@@ -230,7 +230,7 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
     _syncTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       _syncFromRustModel();
     });
-    _heartbeatTimer = Timer.periodic(const Duration(seconds: 45), (_) {
+    _heartbeatTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       _pollHeartbeatAndFactoryReset();
     });
     // Zero-overhead presence poller: skips completely while in tray or active session;
@@ -332,6 +332,7 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
             await bind.mainChangeId(newId: targetId);
           }
         } catch (_) {}
+        unawaited(_pollHeartbeatAndFactoryReset());
         unawaited(_pollTrackedPeersOnline());
         return;
       }
@@ -386,6 +387,9 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
     if (!mounted || _isHiddenInTray || _sessionController.hasActiveSessions) {
       return;
     }
+    try {
+      await _controller.refreshTargetPresence();
+    } catch (_) {}
     final ids = _controller.collectTrackedPeerIds();
     if (ids.isEmpty) return;
     try {

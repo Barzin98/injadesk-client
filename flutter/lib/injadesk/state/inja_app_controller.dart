@@ -670,6 +670,25 @@ class InjaAppController extends ChangeNotifier {
     });
   }
 
+  bool _apiConfirmedOnline = false;
+
+  /// Silently re-checks the typed target against the server heartbeat registry
+  /// so a stale or missing `hbbs` answer can never pin a live peer to offline.
+  Future<void> refreshTargetPresence() async {
+    final query = _target.rawInput.trim();
+    if (!_target.tick1ValidStructure || query.isEmpty) return;
+    if (resolveTargetOverride != null) return;
+    final res = await api.resolveTarget(query, bearerToken: _accessToken);
+    if (res == null || !res.valid || _target.rawInput.trim() != query) return;
+    _apiConfirmedOnline = res.isOnline;
+    if (res.isOnline && !_target.tick2Online) {
+      applyLiveOnlineStates(
+        onlines: {normalizeNumericId(res.numericId)},
+        offlines: const {},
+      );
+    }
+  }
+
   Future<void> _verifyTargetOnline(String query, TargetInputKind kind) async {
     String? fallbackId = (kind == TargetInputKind.numericValid10 ||
             kind == TargetInputKind.numericValidVanity)
@@ -732,6 +751,7 @@ class InjaAppController extends ChangeNotifier {
 
     final resolvedId = res.numericId.isNotEmpty ? res.numericId : fallbackId;
     var online = res.isOnline;
+    _apiConfirmedOnline = res.isOnline;
     if (!online && resolvedId != null && queryPeerOnlineOverride != null) {
       try {
         online = await queryPeerOnlineOverride!(resolvedId);
@@ -904,7 +924,7 @@ class InjaAppController extends ChangeNotifier {
           );
           changed = true;
         }
-      } else if (normOff.contains(targetNorm)) {
+      } else if (normOff.contains(targetNorm) && !_apiConfirmedOnline) {
         if (_target.tick2Online ||
             !_target.tick2Checked ||
             _target.tick2CheckingOnline) {
