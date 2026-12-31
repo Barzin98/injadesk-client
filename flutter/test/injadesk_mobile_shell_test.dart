@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_hbb/injadesk/mobile/inja_mobile_shell.dart';
+import 'package:flutter_hbb/injadesk/services/inja_api_service.dart';
 import 'package:flutter_hbb/injadesk/state/inja_app_controller.dart';
 import 'package:flutter_hbb/injadesk/theme/inja_theme.dart';
 import 'package:flutter_hbb/injadesk/utils/damm.dart';
@@ -15,13 +16,32 @@ void main() {
 
       final myId = '253270964${computeDammCheckDigit('253270964')}';
       final peerId = '481920375${computeDammCheckDigit('481920375')}';
+      final unallocatedId = '545454544${computeDammCheckDigit('545454544')}';
       String? connectedId;
 
       final ctrl = InjaAppController(
         myNumericId: myId,
         myAliasPhraseFa: 'سیب دریا باران',
         isLoggedIn: true,
-        queryPeerOnlineOverride: (id) async => id == peerId,
+        resolveTargetOverride: (query) async {
+          final norm = normalizeNumericId(query);
+          if (norm == peerId) {
+            return InjaResolvedTarget(
+              valid: true,
+              numericId: peerId,
+              formattedId: formatGroupedNumericId(peerId),
+              isOnline: true,
+              isGuest: false,
+            );
+          }
+          return const InjaResolvedTarget(
+            valid: false,
+            numericId: '',
+            formattedId: '',
+            isOnline: false,
+            isGuest: true,
+          );
+        },
         onConnectPeer: (id, {displayTitle, viewOnly = false}) async {
           connectedId = id;
         },
@@ -35,7 +55,14 @@ void main() {
         ),
       );
 
-      // Tab 0: Connect with 10-digit Damm ID
+      // Unallocated Damm-valid code must stay rejected on mobile too
+      await tester.enterText(find.byKey(const ValueKey('mobile_target_input')), unallocatedId);
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(ctrl.target.tick1ValidStructure, isFalse);
+      expect(ctrl.target.tick1ServerRejected, isTrue);
+      expect(ctrl.target.canConnect, isFalse);
+
+      // Tab 0: Connect with server-allocated 10-digit Damm ID
       await tester.enterText(find.byKey(const ValueKey('mobile_target_input')), peerId);
       await tester.pump(const Duration(milliseconds: 350));
       expect(ctrl.target.tick1ValidStructure, isTrue);

@@ -21,13 +21,42 @@ void main() {
 
       final myId = valid10DigitId('253270964');
       final peerId = valid10DigitId('481920375');
+      final offlinePeer = valid10DigitId('719283746');
+      final unallocatedRandomId = valid10DigitId('545454544'); // 5454545445 passes Damm but is never allocated
       String? connectedId;
 
       final ctrl = InjaAppController(
         myNumericId: myId,
         myAliasPhraseFa: 'سیب دریا باران',
         isLoggedIn: false,
-        queryPeerOnlineOverride: (id) async => id == peerId,
+        resolveTargetOverride: (query) async {
+          final norm = normalizeNumericId(query);
+          if (norm == peerId) {
+            return InjaResolvedTarget(
+              valid: true,
+              numericId: peerId,
+              formattedId: formatGroupedNumericId(peerId),
+              isOnline: true,
+              isGuest: true,
+            );
+          }
+          if (norm == offlinePeer) {
+            return InjaResolvedTarget(
+              valid: true,
+              numericId: offlinePeer,
+              formattedId: formatGroupedNumericId(offlinePeer),
+              isOnline: false,
+              isGuest: true,
+            );
+          }
+          return const InjaResolvedTarget(
+            valid: false,
+            numericId: '',
+            formattedId: '',
+            isOnline: false,
+            isGuest: true,
+          );
+        },
         onConnectPeer: (id, {displayTitle, viewOnly = false}) async {
           connectedId = id;
         },
@@ -41,9 +70,13 @@ void main() {
         ),
       );
 
-      // 1. My ID uses Design #1 well in 2-digit groups and hides suspended 3-word phrase & guest prompt
-      expect(find.byKey(const ValueKey('my_id_design_1_well')), findsOneWidget);
-      expect(find.text(formatGroupedNumericId(myId)), findsOneWidget);
+      // 1. My ID uses Design #3 (Segmented Pair Tiles) at exact 58px aligned height and hides suspended phrase
+      final idWellFinder = find.byKey(const ValueKey('my_id_design_3_well'));
+      expect(idWellFinder, findsOneWidget);
+      expect(tester.getSize(idWellFinder).height, equals(58.0));
+      for (final pair in formatGroupedNumericId(myId).split(' ')) {
+        expect(find.descendant(of: idWellFinder, matching: find.text(pair)), findsOneWidget);
+      }
       expect(find.text('سیب دریا باران'), findsNothing);
       expect(find.byKey(const ValueKey('guest_alias_login_prompt')), findsNothing);
 
@@ -71,28 +104,45 @@ void main() {
       expect(ctrl.target.tick1ValidStructure, isFalse);
       expect(find.text('کد صحیح نمیباشد'), findsOneWidget);
 
-      // 5. Valid 10-digit Damm ID shows green "کد معتبر است" and async "کاربر مقصد آنلاین است"
+      // 4b. Random Damm-valid code NOT allocated on server MUST NOT turn green (v2.2 regression fix)
+      await tester.enterText(find.byKey(const ValueKey('target_peer_input')), unallocatedRandomId);
+      await tester.pump();
+      expect(ctrl.target.tick1ValidStructure, isFalse);
+      expect(ctrl.target.tick1CheckingServer, isTrue);
+      expect(ctrl.target.canConnect, isFalse);
+      expect(find.text('کد معتبر است'), findsNothing);
+
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(ctrl.target.tick1ValidStructure, isFalse);
+      expect(ctrl.target.tick1ServerRejected, isTrue);
+      expect(ctrl.target.canConnect, isFalse);
+      expect(find.text('کد صحیح نمیباشد'), findsOneWidget);
+      expect(find.text('کاربر مقصد آفلاین است'), findsNothing);
+
+      // 5. Server-allocated online 10-digit ID stays checking first, then turns green + online
       await tester.enterText(find.byKey(const ValueKey('target_peer_input')), peerId);
       await tester.pump();
       expect(targetField.controller?.text, equals(formatGroupedNumericId(peerId)));
-      expect(ctrl.target.tick1ValidStructure, isTrue);
-      expect(find.text('کد معتبر است'), findsOneWidget);
+      expect(ctrl.target.tick1ValidStructure, isFalse);
+      expect(ctrl.target.tick1CheckingServer, isTrue);
 
-      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(ctrl.target.tick1ValidStructure, isTrue);
       expect(ctrl.target.tick2Online, isTrue);
+      expect(find.text('کد معتبر است'), findsOneWidget);
       expect(find.text('کاربر مقصد آنلاین است'), findsOneWidget);
 
-      // 6. Valid 10-digit offline peer shows "کاربر مقصد آفلاین است"
-      final offlinePeer = valid10DigitId('719283746');
+      // 6. Server-allocated offline 10-digit peer turns green + shows "کاربر مقصد آفلاین است"
       await tester.enterText(find.byKey(const ValueKey('target_peer_input')), offlinePeer);
-      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 350));
       expect(ctrl.target.tick1ValidStructure, isTrue);
       expect(ctrl.target.tick2Online, isFalse);
+      expect(find.text('کد معتبر است'), findsOneWidget);
       expect(find.text('کاربر مقصد آفلاین است'), findsOneWidget);
 
       // Re-enter online peer and verify Connect button connects to clean 10-digit numeric ID
       await tester.enterText(find.byKey(const ValueKey('target_peer_input')), peerId);
-      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.tap(find.byKey(const ValueKey('target_connect_btn')));
       await tester.pump();
       expect(connectedId, peerId);
@@ -209,9 +259,9 @@ void main() {
           ),
         ],
         updateInfo: const InjaUpdateInfo(
-          displayVersion: '2.2',
-          fileVersion: '2.2.0.0',
-          downloadUrl: 'https://dl.injadesk.com/windows/inJaDesk%20Installer%20-%20ver%202.1.exe',
+          displayVersion: '2.3',
+          fileVersion: '2.3.0.0',
+          downloadUrl: 'https://dl.injadesk.com/windows/inJaDesk%20Installer%20-%20ver%202.3.exe',
           portableDownloadUrl: '',
           sha256: '',
           changelogFa: 'بهبود موتور کیفیت هوشمند',
@@ -368,8 +418,8 @@ void main() {
         isLoggedIn: true,
         accessToken: 'test-token',
         updateInfo: const InjaUpdateInfo(
-          displayVersion: '2.2',
-          fileVersion: '2.2.0.0',
+          displayVersion: '2.3',
+          fileVersion: '2.3.0.0',
           downloadUrl: 'https://dl.injadesk.com/windows/test.exe',
           portableDownloadUrl: '',
           sha256: '',

@@ -10,16 +10,16 @@ pub const SERVICE_DESCRIPTION: &str = "inJaDesk High-Security Remote Desktop Eng
 pub const CLIPBOARD_OWNER_FORMAT: &str = "INJADESK_CLIPBOARD_OWNER_FORMAT";
 pub const WINDOWS_INSTALL_DIR: &str = r"C:\Program Files\inJaDesk";
 
-/// Unified cross-platform Display Version (e.g. "1.0", "2.1" — ADR-022).
+/// Unified cross-platform Display Version (e.g. "1.0", "2.2" — ADR-022).
 pub const DISPLAY_VERSION: &str = match option_env!("INJADESK_DISPLAY_VERSION") {
     Some(v) if !v.is_empty() => v,
-    _ => "2.1",
+    _ => "2.2",
 };
 
-/// Four-part binary version for Windows PE metadata / OS comparisons (e.g. "2.1.0.0").
+/// Four-part binary version for Windows PE metadata / OS comparisons (e.g. "2.2.0.0").
 pub const BINARY_VERSION: &str = match option_env!("INJADESK_PE_VERSION") {
     Some(v) if !v.is_empty() => v,
-    _ => "2.1.0.0",
+    _ => "2.2.0.0",
 };
 
 /// SUSPENDED_PHRASE_ALIAS: Mirrors `InjaFeatures.phraseAliasEnabled` in Dart.

@@ -121,7 +121,7 @@ class InjaResolvedTarget {
         ? json['is_guest'] == true
         : json['is_logged_in'] != true;
     return InjaResolvedTarget(
-      valid: json['found'] == true || json['valid'] == true || numId.isNotEmpty,
+      valid: json['found'] == true || json['valid'] == true,
       numericId: numId,
       formattedId: (json['formatted_id'] ?? '').toString(),
       isOnline: json['is_online'] == true,

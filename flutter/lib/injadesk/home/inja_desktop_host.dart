@@ -175,7 +175,7 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
         crashTelemetryEnabled: _safeOpt('injadesk-crash-telemetry') != 'N',
         iranVpnBypassEnabled: _safeOpt('injadesk-iran-vpn-bypass') != 'N',
       ),
-      queryPeerOnlineOverride: _queryPeerOnlineViaHbbs,
+      resolveTargetOverride: _resolveTargetViaApiAndHbbs,
       onCreateDesktopShortcut: _createWindowsDirectShortcut,
       onConnectPeer: _handleConnectPeer,
       onPersistOption: _persistOption,
@@ -499,17 +499,17 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
     }
   }
 
-  Future<bool> _queryPeerOnlineViaHbbs(String numericId) async {
-    try {
-      await bind.queryOnlines(ids: [numericId]);
-      final res = await _controller.api.resolveTarget(
-        numericId,
-        bearerToken: _controller.accessToken,
-      );
-      return res?.isOnline == true;
-    } catch (_) {
-      return false;
+  Future<InjaResolvedTarget?> _resolveTargetViaApiAndHbbs(String query) async {
+    final res = await _controller.api.resolveTarget(
+      query,
+      bearerToken: _controller.accessToken,
+    );
+    if (res != null && res.valid && res.numericId.isNotEmpty) {
+      try {
+        await bind.queryOnlines(ids: [res.numericId]);
+      } catch (_) {}
     }
+    return res;
   }
 
   Future<void> _persistOption(String key, String value) async {

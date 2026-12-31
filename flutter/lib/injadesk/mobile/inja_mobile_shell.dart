@@ -191,10 +191,10 @@ class _InjaMobileShellState extends State<InjaMobileShell> {
                 Text(
                   s.t('my_id_card_title'),
                   style: TextStyle(
-                    fontFamily: InjaTheme.fontFamilyFa,
+                    fontFamily: InjaTheme.fontFamilyHeadingFa,
                     fontSize: 16,
                     color: p.fg,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -221,9 +221,9 @@ class _InjaMobileShellState extends State<InjaMobileShell> {
                                   c.myFormattedId,
                                   key: const ValueKey('mobile_my_id_text'),
                                   style: TextStyle(
-                                    fontFamily: 'monospace',
-                                    fontSize: 28,
-                                    fontWeight: FontWeight.w900,
+                                    fontFamily: InjaTheme.fontFamilyCode,
+                                    fontSize: 26,
+                                    fontWeight: FontWeight.w700,
                                     color: p.fg,
                                   ),
                                 ),
@@ -266,9 +266,9 @@ class _InjaMobileShellState extends State<InjaMobileShell> {
                           child: Text(
                             c.myTempPassword,
                             style: TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 19,
-                              fontWeight: FontWeight.w800,
+                              fontFamily: InjaTheme.fontFamilyCode,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
                               color: p.fg,
                             ),
                           ),
@@ -413,14 +413,29 @@ class _InjaMobileShellState extends State<InjaMobileShell> {
                   Expanded(
                     child: Text(
                       s.t('target_input_hint'),
-                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: p.fg),
+                      style: TextStyle(
+                        fontFamily: InjaTheme.fontFamilyHeadingFa,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: p.fg,
+                      ),
                     ),
                   ),
                   Icon(
-                    Icons.check_circle_rounded,
+                    v.isCodeInvalid
+                        ? Icons.cancel_rounded
+                        : Icons.check_circle_rounded,
                     key: const ValueKey('mobile_tick_1'),
                     size: 18,
-                    color: v.tick1ValidStructure ? p.emerald : p.borderStrong,
+                    color: v.tick1ValidStructure
+                        ? p.emerald
+                        : v.isCodeInvalid
+                            ? p.coral
+                            : v.tick1NetworkError
+                                ? p.amber
+                                : v.tick1CheckingServer
+                                    ? p.cyan
+                                    : p.borderStrong,
                   ),
                   const SizedBox(width: 4),
                   Icon(
@@ -453,6 +468,14 @@ class _InjaMobileShellState extends State<InjaMobileShell> {
                   textAlign: InjaFeatures.phraseAliasEnabled
                       ? TextAlign.start
                       : TextAlign.left,
+                  style: TextStyle(
+                    fontFamily: InjaFeatures.phraseAliasEnabled
+                        ? InjaTheme.fontFamilyFa
+                        : InjaTheme.fontFamilyCode,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: p.fg,
+                  ),
                   decoration: InputDecoration(
                     hintText: s.t('target_input_placeholder'),
                     hintTextDirection: InjaFeatures.phraseAliasEnabled

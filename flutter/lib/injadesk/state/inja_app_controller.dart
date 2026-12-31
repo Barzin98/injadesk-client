@@ -15,10 +15,17 @@ enum InjaMainViewMode { home, settings }
 enum InjaLockTimeUnit { minute, hour, day, week, month, year }
 
 /// Dual-checkmark live verification status for Target Input Box (Spec §7.2).
+///
+/// Tick #1 (`tick1ValidStructure`) turns green ONLY after BOTH local Damm
+/// validation AND authoritative server allocation check (`/api/v1/identity/resolve`
+/// returning `found: true`) succeed — unallocated random codes stay rejected.
 class InjaTargetVerification {
   final String rawInput;
   final TargetInputKind kind;
   final bool tick1ValidStructure;
+  final bool tick1CheckingServer;
+  final bool tick1ServerRejected;
+  final bool tick1NetworkError;
   final bool tick2CheckingOnline;
   final bool tick2Checked;
   final bool tick2Online;
@@ -29,12 +36,18 @@ class InjaTargetVerification {
     this.rawInput = '',
     this.kind = TargetInputKind.empty,
     this.tick1ValidStructure = false,
+    this.tick1CheckingServer = false,
+    this.tick1ServerRejected = false,
+    this.tick1NetworkError = false,
     this.tick2CheckingOnline = false,
     this.tick2Checked = false,
     this.tick2Online = false,
     this.resolvedNumericId,
     this.resolvedDisplayHint,
   });
+
+  bool get isCodeInvalid =>
+      kind == TargetInputKind.numericInvalid || tick1ServerRejected;
 
   bool get canConnect => tick1ValidStructure;
 }
@@ -105,6 +118,7 @@ class InjaAppController extends ChangeNotifier {
   static const Duration updatePromptCooldown = Duration(days: 3);
 
   final InjaApiService api;
+  final Future<InjaResolvedTarget?> Function(String query)? resolveTargetOverride;
   final Future<bool> Function(String numericId)? queryPeerOnlineOverride;
   final Future<void> Function(InjaPeerItem peer)? onCreateDesktopShortcut;
   final Future<void> Function(String targetId, {String? displayTitle, bool viewOnly})? onConnectPeer;
@@ -189,6 +203,7 @@ class InjaAppController extends ChangeNotifier {
     List<InjaPeerItem>? lanPeers,
     InjaUpdateInfo? updateInfo,
     InjaSettingsState settings = const InjaSettingsState(),
+    this.resolveTargetOverride,
     this.queryPeerOnlineOverride,
     this.onCreateDesktopShortcut,
     this.onConnectPeer,
@@ -584,69 +599,118 @@ class InjaAppController extends ChangeNotifier {
   }
 
   /// Real-time Target Input evaluator driving Dual Checkmarks (Spec §7.2).
+  ///
+  /// Local Damm checksum rejects malformed codes immediately, while well-formed
+  /// 10-digit codes enter a server-checking state and ONLY turn green once
+  /// `/api/v1/identity/resolve` confirms the code was genuinely allocated.
   void onTargetInputChanged(String raw) {
     _resolveDebounce?.cancel();
     final trimmed = raw.trim();
     final kind = classifyTargetInput(trimmed);
-    final tick1 = isTickOneGreen(trimmed);
+    final localPass = isTickOneGreen(trimmed);
 
     _target = InjaTargetVerification(
       rawInput: raw,
       kind: kind,
-      tick1ValidStructure: tick1,
-      tick2CheckingOnline: tick1,
+      tick1ValidStructure: false,
+      tick1CheckingServer: localPass,
+      tick1ServerRejected: false,
+      tick1NetworkError: false,
+      tick2CheckingOnline: false,
       tick2Checked: false,
       tick2Online: false,
-      resolvedNumericId: kind == TargetInputKind.numericValid10 ||
-              kind == TargetInputKind.numericValidVanity
-          ? normalizeNumericId(trimmed)
-          : null,
+      resolvedNumericId: null,
     );
     notifyListeners();
 
-    if (!tick1) return;
+    if (!localPass) return;
 
-    _resolveDebounce = Timer(const Duration(milliseconds: 300), () async {
+    _resolveDebounce = Timer(const Duration(milliseconds: 250), () async {
       await _verifyTargetOnline(trimmed, kind);
     });
   }
 
   Future<void> _verifyTargetOnline(String query, TargetInputKind kind) async {
-    String? resolvedId = (kind == TargetInputKind.numericValid10 ||
+    String? fallbackId = (kind == TargetInputKind.numericValid10 ||
             kind == TargetInputKind.numericValidVanity)
         ? normalizeNumericId(query)
         : null;
-    bool online = false;
-    String? hint;
+
+    InjaResolvedTarget? res;
+    bool networkFailed = false;
 
     try {
-      if (queryPeerOnlineOverride != null && resolvedId != null) {
-        online = await queryPeerOnlineOverride!(resolvedId);
+      if (resolveTargetOverride != null) {
+        res = await resolveTargetOverride!(query);
       } else {
-        final res = await api.resolveTarget(query, bearerToken: _accessToken);
-        if (res != null && res.valid) {
-          resolvedId = res.numericId.isNotEmpty ? res.numericId : resolvedId;
-          online = res.isOnline;
-          hint = res.deviceName ??
-              (InjaFeatures.phraseAliasEnabled && !res.isGuest
-                  ? res.aliasPhraseFa
-                  : null);
-          if (!online && resolvedId != null && queryPeerOnlineOverride != null) {
-            online = await queryPeerOnlineOverride!(resolvedId);
-          }
-        }
+        res = await api.resolveTarget(query, bearerToken: _accessToken);
+      }
+      if (res == null) {
+        networkFailed = true;
       }
     } catch (_) {
-      online = false;
+      networkFailed = true;
     }
 
     // Discard stale async results if user already kept typing
     if (_target.rawInput.trim() != query) return;
 
+    if (networkFailed || res == null) {
+      _target = InjaTargetVerification(
+        rawInput: _target.rawInput,
+        kind: kind,
+        tick1ValidStructure: false,
+        tick1CheckingServer: false,
+        tick1ServerRejected: false,
+        tick1NetworkError: true,
+        tick2CheckingOnline: false,
+        tick2Checked: false,
+        tick2Online: false,
+        resolvedNumericId: null,
+      );
+      notifyListeners();
+      return;
+    }
+
+    if (!res.valid) {
+      // Server confirmed this code has NOT been generated/allocated to any user
+      _target = InjaTargetVerification(
+        rawInput: _target.rawInput,
+        kind: kind,
+        tick1ValidStructure: false,
+        tick1CheckingServer: false,
+        tick1ServerRejected: true,
+        tick1NetworkError: false,
+        tick2CheckingOnline: false,
+        tick2Checked: false,
+        tick2Online: false,
+        resolvedNumericId: null,
+      );
+      notifyListeners();
+      return;
+    }
+
+    final resolvedId = res.numericId.isNotEmpty ? res.numericId : fallbackId;
+    var online = res.isOnline;
+    if (!online && resolvedId != null && queryPeerOnlineOverride != null) {
+      try {
+        online = await queryPeerOnlineOverride!(resolvedId);
+      } catch (_) {}
+      if (_target.rawInput.trim() != query) return;
+    }
+
+    final hint = res.deviceName ??
+        (InjaFeatures.phraseAliasEnabled && !res.isGuest
+            ? res.aliasPhraseFa
+            : null);
+
     _target = InjaTargetVerification(
       rawInput: _target.rawInput,
       kind: kind,
       tick1ValidStructure: true,
+      tick1CheckingServer: false,
+      tick1ServerRejected: false,
+      tick1NetworkError: false,
       tick2CheckingOnline: false,
       tick2Checked: true,
       tick2Online: online,

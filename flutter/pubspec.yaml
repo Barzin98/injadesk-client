@@ -160,6 +160,14 @@ flutter:
           weight: 600
         - asset: assets/fonts/vazirmatn/Vazirmatn-Bold.ttf
           weight: 700
+    - family: Estedad
+      fonts:
+        - asset: assets/fonts/estedad/Estedad-Bold.ttf
+          weight: 700
+    - family: JetBrainsMono
+      fonts:
+        - asset: assets/fonts/jetbrains_mono/JetBrainsMono-Bold.ttf
+          weight: 700
     - family: GestureIcons
       fonts:
         - asset: assets/gestures.ttf

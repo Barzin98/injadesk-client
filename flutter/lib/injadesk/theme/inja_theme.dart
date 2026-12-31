@@ -164,6 +164,8 @@ class InjaPalette {
 
 class InjaTheme {
   static const String fontFamilyFa = 'Vazirmatn';
+  static const String fontFamilyHeadingFa = 'Estedad';
+  static const String fontFamilyCode = 'JetBrainsMono';
   static const Duration themeTransitionDuration = Duration(milliseconds: 360);
 
   /// Recommended balanced Desktop Main Window size (Spec §7.1: fits 1366x768 & 1920x1080 nicely).
