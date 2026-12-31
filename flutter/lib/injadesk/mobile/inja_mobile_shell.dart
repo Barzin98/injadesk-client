@@ -172,6 +172,7 @@ class _InjaMobileShellState extends State<InjaMobileShell> {
         child: InjaSettingsView(
           controller: c,
           onBack: () => setState(() => _navIndex = 0),
+          onOpenLoginModal: widget.onOpenLoginModal,
         ),
       );
     }

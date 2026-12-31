@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       display_version:
-        description: "Unified cross-platform version (ADR-022, e.g. 1.0, 2.2)"
+        description: "Unified cross-platform version (ADR-022, e.g. 1.0, 2.3)"
         required: true
-        default: "2.2"
+        default: "2.3"
       pe_version:
-        description: "4-part Windows PE FileVersion (e.g. 2.2.0.0)"
+        description: "4-part Windows PE FileVersion (e.g. 2.3.0.0)"
         required: true
-        default: "2.2.0.0"
+        default: "2.3.0.0"
       build_portable:
         description: "Also build no-install Portable edition (inJaDesk Portable - ver X.Y.exe)"
         type: boolean
@@ -28,6 +28,7 @@ on:
       - "flutter/assets/fonts/**"
       - "flutter/pubspec.yaml"
       - "flutter/test/**"
+      - "res/tray-icon*.ico"
       - ".github/workflows/injadesk-windows.yml"
 
 concurrency:
@@ -39,8 +40,8 @@ env:
   LLVM_VERSION: "15.0.6"
   FLUTTER_VERSION: "3.24.5"
   VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
-  INJADESK_DISPLAY_VERSION: ${{ inputs.display_version || '2.2' }}
-  INJADESK_PE_VERSION: ${{ inputs.pe_version || '2.2.0.0' }}
+  INJADESK_DISPLAY_VERSION: ${{ inputs.display_version || '2.3' }}
+  INJADESK_PE_VERSION: ${{ inputs.pe_version || '2.3.0.0' }}
 
 jobs:
   foundation-tests:

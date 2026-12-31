@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v2.2)"
+        description: "Release tag (e.g. v2.3)"
         required: true
         type: string
-        default: "v2.2"
+        default: "v2.3"
       run_id:
         description: "Source GitHub Actions run ID containing built artifacts"
         required: true
@@ -16,7 +16,7 @@ on:
         description: "Release title"
         required: true
         type: string
-        default: "inJaDesk Windows v2.2 (Setup + Portable)"
+        default: "inJaDesk Windows v2.3 (Setup + Portable)"
 
 permissions:
   contents: write

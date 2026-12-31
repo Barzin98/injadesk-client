@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       display_version:
-        description: "Unified cross-platform version (ADR-022, e.g. 1.0, 2.2)"
+        description: "Unified cross-platform version (ADR-022, e.g. 1.0, 2.3)"
         required: true
-        default: "2.2"
+        default: "2.3"
       version_code:
         description: "Android numeric versionCode (monotonic integer)"
         required: true
-        default: "2"
+        default: "3"
   push:
     branches:
       - injadesk-main
@@ -31,7 +31,7 @@ env:
   NDK_VERSION: "r28c"
   VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
   VCPKG_CMAKE_VERSION: "4.3.0"
-  INJADESK_DISPLAY_VERSION: ${{ inputs.display_version || '2.2' }}
+  INJADESK_DISPLAY_VERSION: ${{ inputs.display_version || '2.3' }}
 
 jobs:
   android-preflight:

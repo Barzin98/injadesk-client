@@ -155,6 +155,10 @@ class InjaAppController extends ChangeNotifier {
   String? _userName;
   String? _userEmail;
 
+  // Account-bound Custom Remote Password (kept active alongside temporary password)
+  bool _customPasswordEnabled;
+  int _customPasswordVersion;
+
   // Privacy-by-Default controls (Spec §7.3)
   bool _speakerEnabled = false;
   bool _micEnabled = false;
@@ -196,6 +200,8 @@ class InjaAppController extends ChangeNotifier {
     String? accessToken,
     String? userName,
     String? userEmail,
+    bool customPasswordEnabled = false,
+    int customPasswordVersion = 0,
     bool hasCameraHardware = true,
     List<InjaPeerItem>? recentPeers,
     List<InjaPeerItem>? favoritePeers,
@@ -234,6 +240,10 @@ class InjaAppController extends ChangeNotifier {
         _accessToken = accessToken,
         _userName = userName,
         _userEmail = userEmail,
+        _customPasswordEnabled = customPasswordEnabled &&
+            isLoggedIn &&
+            !(isPortable ?? kInjaDeskIsPortable),
+        _customPasswordVersion = customPasswordVersion,
         _hasCameraHardware = hasCameraHardware,
         _recentPeers = List.of(recentPeers ?? const []),
         _favoritePeers = List.of(favoritePeers ?? const []),
@@ -292,6 +302,8 @@ class InjaAppController extends ChangeNotifier {
   String? get accessToken => _accessToken;
   String? get userName => _userName;
   String? get userEmail => _userEmail;
+  bool get customPasswordEnabled => _customPasswordEnabled && isLoggedIn;
+  int get customPasswordVersion => _customPasswordVersion;
 
   bool get speakerEnabled => _speakerEnabled;
   bool get micEnabled => _micEnabled;
@@ -528,12 +540,36 @@ class InjaAppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setCustomPasswordState({required bool enabled, int? version}) {
+    final effectiveEnabled = enabled && isLoggedIn;
+    final nextVersion = version ?? _customPasswordVersion;
+    if (_customPasswordEnabled == effectiveEnabled &&
+        _customPasswordVersion == nextVersion) {
+      return;
+    }
+    _customPasswordEnabled = effectiveEnabled;
+    _customPasswordVersion = nextVersion;
+    onPersistOption?.call(
+      'injadesk-custom-password-enabled',
+      effectiveEnabled ? 'Y' : 'N',
+    );
+    onPersistOption?.call(
+      'injadesk-custom-password-version',
+      nextVersion.toString(),
+    );
+    notifyListeners();
+  }
+
   void signOut() {
     _isLoggedIn = false;
     _accessToken = null;
     _userName = null;
     _userEmail = null;
+    _customPasswordEnabled = false;
+    _customPasswordVersion = 0;
     _accountDevices = [];
+    onPersistOption?.call('injadesk-custom-password-enabled', 'N');
+    onPersistOption?.call('injadesk-custom-password-version', '0');
     notifyListeners();
   }
 
@@ -544,6 +580,8 @@ class InjaAppController extends ChangeNotifier {
     _accessToken = null;
     _userName = null;
     _userEmail = null;
+    _customPasswordEnabled = false;
+    _customPasswordVersion = 0;
     _myAliasPhraseFa = null;
     _isVanityPaid = false;
     _accountDevices = [];
@@ -557,6 +595,8 @@ class InjaAppController extends ChangeNotifier {
     _myTempPassword = generateReadablePassword();
     onPersistOption?.call('injadesk-password-lock-until', '');
     onPersistOption?.call('injadesk-ephemeral-password', _myTempPassword);
+    onPersistOption?.call('injadesk-custom-password-enabled', 'N');
+    onPersistOption?.call('injadesk-custom-password-version', '0');
     notifyListeners();
   }
 
@@ -763,6 +803,157 @@ class InjaAppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Records or promotes a peer in the Recent list right when connecting so
+  /// live green/red `hbbs` online indicators immediately track it.
+  void recordConnectedPeer(String numericId, {String? customName}) {
+    final norm = normalizeNumericId(numericId);
+    if (!isValidRawNumericId(norm)) return;
+
+    final favIdx = _favoritePeers.indexWhere(
+      (p) => normalizeNumericId(p.numericId) == norm,
+    );
+    final recIdx = _recentPeers.indexWhere(
+      (p) => normalizeNumericId(p.numericId) == norm,
+    );
+    final existing = favIdx >= 0
+        ? _favoritePeers[favIdx]
+        : (recIdx >= 0 ? _recentPeers[recIdx] : null);
+    final trimmedName = customName?.trim();
+    final effectiveName =
+        (existing?.customName != null && existing!.customName!.trim().isNotEmpty)
+            ? existing.customName
+            : (trimmedName != null &&
+                    trimmedName.isNotEmpty &&
+                    normalizeNumericId(trimmedName) != norm
+                ? trimmedName
+                : null);
+
+    final entry = InjaPeerItem(
+      numericId: norm,
+      formattedId: formatGroupedNumericId(norm),
+      customName: effectiveName,
+      aliasPhraseFa: existing?.aliasPhraseFa,
+      isGuest: existing?.isGuest ?? false,
+      isOnline: existing?.isOnline ?? true,
+      isFavorite: existing?.isFavorite ?? (favIdx >= 0),
+      osName: existing?.osName ?? 'Windows',
+    );
+    _recentPeers.removeWhere((p) => normalizeNumericId(p.numericId) == norm);
+    _recentPeers.insert(0, entry);
+    if (_recentPeers.length > 24) {
+      _recentPeers = _recentPeers.sublist(0, 24);
+    }
+    notifyListeners();
+  }
+
+  /// Collects all visible/tracked numeric peer IDs (typed target + Recent +
+  /// Favorites + My Devices) for a single zero-overhead `hbbs` RAM bitmask query.
+  List<String> collectTrackedPeerIds() {
+    final ids = <String>{};
+    if (_target.tick1ValidStructure && _target.resolvedNumericId != null) {
+      final norm = normalizeNumericId(_target.resolvedNumericId!);
+      if (norm.isNotEmpty) ids.add(norm);
+    }
+    for (final list in [_recentPeers, _favoritePeers, _accountDevices]) {
+      for (final p in list) {
+        final norm = normalizeNumericId(p.numericId);
+        if (norm.isNotEmpty && norm != normalizeNumericId(_myNumericId)) {
+          ids.add(norm);
+        }
+      }
+    }
+    return ids.toList(growable: false);
+  }
+
+  /// Applies real-time online/offline results from `hbbs` (`callback_query_onlines`)
+  /// across the typed target box and all peer lists; notifies listeners only on actual changes.
+  void applyLiveOnlineStates({
+    required Set<String> onlines,
+    required Set<String> offlines,
+  }) {
+    final normOn = onlines
+        .map(normalizeNumericId)
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    final normOff = offlines
+        .map(normalizeNumericId)
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    if (normOn.isEmpty && normOff.isEmpty) return;
+
+    var changed = false;
+
+    if (_target.tick1ValidStructure && _target.resolvedNumericId != null) {
+      final targetNorm = normalizeNumericId(_target.resolvedNumericId!);
+      if (normOn.contains(targetNorm)) {
+        if (!_target.tick2Online ||
+            !_target.tick2Checked ||
+            _target.tick2CheckingOnline) {
+          _target = InjaTargetVerification(
+            rawInput: _target.rawInput,
+            kind: _target.kind,
+            tick1ValidStructure: _target.tick1ValidStructure,
+            tick1CheckingServer: false,
+            tick1ServerRejected: false,
+            tick1NetworkError: false,
+            tick2CheckingOnline: false,
+            tick2Checked: true,
+            tick2Online: true,
+            resolvedNumericId: _target.resolvedNumericId,
+            resolvedDisplayHint: _target.resolvedDisplayHint,
+          );
+          changed = true;
+        }
+      } else if (normOff.contains(targetNorm)) {
+        if (_target.tick2Online ||
+            !_target.tick2Checked ||
+            _target.tick2CheckingOnline) {
+          _target = InjaTargetVerification(
+            rawInput: _target.rawInput,
+            kind: _target.kind,
+            tick1ValidStructure: _target.tick1ValidStructure,
+            tick1CheckingServer: false,
+            tick1ServerRejected: false,
+            tick1NetworkError: false,
+            tick2CheckingOnline: false,
+            tick2Checked: true,
+            tick2Online: false,
+            resolvedNumericId: _target.resolvedNumericId,
+            resolvedDisplayHint: _target.resolvedDisplayHint,
+          );
+          changed = true;
+        }
+      }
+    }
+
+    List<InjaPeerItem> updateList(List<InjaPeerItem> source) {
+      var listChanged = false;
+      final out = <InjaPeerItem>[];
+      for (final item in source) {
+        final norm = normalizeNumericId(item.numericId);
+        if (normOn.contains(norm) && !item.isOnline) {
+          out.add(item.copyWith(isOnline: true));
+          listChanged = true;
+        } else if (normOff.contains(norm) && item.isOnline) {
+          out.add(item.copyWith(isOnline: false));
+          listChanged = true;
+        } else {
+          out.add(item);
+        }
+      }
+      if (listChanged) changed = true;
+      return listChanged ? out : source;
+    }
+
+    _recentPeers = updateList(_recentPeers);
+    _favoritePeers = updateList(_favoritePeers);
+    _accountDevices = updateList(_accountDevices);
+
+    if (changed) {
+      notifyListeners();
+    }
+  }
+
   void updateSettings(InjaSettingsState next) {
     _settings = next;
     onPersistOption?.call('injadesk-auto-record', next.autoRecordSessions ? 'Y' : 'N');
@@ -819,6 +1010,24 @@ class InjaAppController extends ChangeNotifier {
           _accessToken!,
           deviceUuid: deviceFingerprint,
         );
+      } catch (_) {}
+      try {
+        final pwStatus = await api.fetchCustomPasswordStatus(
+          bearerToken: _accessToken!,
+          deviceUuid: deviceFingerprint,
+        );
+        if (pwStatus != null) {
+          _customPasswordEnabled = pwStatus.enabled;
+          _customPasswordVersion = pwStatus.version;
+          onPersistOption?.call(
+            'injadesk-custom-password-enabled',
+            pwStatus.enabled ? 'Y' : 'N',
+          );
+          onPersistOption?.call(
+            'injadesk-custom-password-version',
+            pwStatus.version.toString(),
+          );
+        }
       } catch (_) {}
     }
     notifyListeners();

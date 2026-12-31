@@ -3,6 +3,7 @@ import 'package:flutter_hbb/injadesk/i18n/inja_strings.dart';
 import 'package:flutter_hbb/injadesk/state/inja_app_controller.dart';
 import 'package:flutter_hbb/injadesk/theme/inja_theme.dart';
 import 'package:flutter_hbb/injadesk/version.dart';
+import 'package:flutter_hbb/injadesk/widgets/inja_custom_password_dialog.dart';
 
 /// In-Window Settings page (v2.1 — Two-Column Desktop Grid + High-Contrast Switches):
 /// - Opens smoothly inside the exact same Main Window (zero separate popup windows)
@@ -13,6 +14,9 @@ class InjaSettingsView extends StatelessWidget {
   final VoidCallback onBack;
   final Future<String?> Function(String currentDir)? onPickDirectory;
   final VoidCallback? onOpenLegacyExpertSettings;
+  final VoidCallback? onOpenLoginModal;
+  final Future<bool> Function(String password)? onApplyLocalPermanentPassword;
+  final Future<void> Function()? onClearLocalPermanentPassword;
 
   const InjaSettingsView({
     super.key,
@@ -20,7 +24,85 @@ class InjaSettingsView extends StatelessWidget {
     required this.onBack,
     this.onPickDirectory,
     this.onOpenLegacyExpertSettings,
+    this.onOpenLoginModal,
+    this.onApplyLocalPermanentPassword,
+    this.onClearLocalPermanentPassword,
   });
+
+  Future<void> _handleCustomPasswordToggle(
+    BuildContext context,
+    bool desired,
+  ) async {
+    if (controller.isPortable) return;
+    if (!controller.isLoggedIn) {
+      await showDialog<bool>(
+        context: context,
+        builder: (_) => InjaCustomPasswordLoginRequiredDialog(
+          lang: controller.lang,
+          onOpenLoginModal: onOpenLoginModal,
+        ),
+      );
+      return;
+    }
+
+    final mode = desired
+        ? InjaCustomPasswordDialogMode.enable
+        : InjaCustomPasswordDialogMode.disable;
+    await _openCustomPasswordDialog(context, mode);
+  }
+
+  Future<void> _openCustomPasswordDialog(
+    BuildContext context,
+    InjaCustomPasswordDialogMode mode,
+  ) async {
+    if (!controller.isLoggedIn) {
+      await showDialog<bool>(
+        context: context,
+        builder: (_) => InjaCustomPasswordLoginRequiredDialog(
+          lang: controller.lang,
+          onOpenLoginModal: onOpenLoginModal,
+        ),
+      );
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => InjaCustomPasswordDialog(
+        controller: controller,
+        initialMode: mode,
+        onApplyLocalPermanentPassword: onApplyLocalPermanentPassword,
+        onClearLocalPermanentPassword: onClearLocalPermanentPassword,
+      ),
+    );
+    if (ok == true && context.mounted) {
+      final isFa = controller.lang == InjaLang.fa;
+      final p = InjaTheme.paletteOf(context);
+      final msg = controller.customPasswordEnabled
+          ? (isFa
+              ? 'پسورد اختصاصی شما با موفقیت رمزنگاری و در کنار رمز موقت فعال شد.'
+              : 'Your custom password was encrypted and activated alongside the temporary password.')
+          : (isFa
+              ? 'پسورد اختصاصی با موفقیت غیرفعال شد.'
+              : 'Custom password disabled successfully.');
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: controller.customPasswordEnabled ? p.emerald : p.indigo,
+            content: Text(
+              msg,
+              style: const TextStyle(
+                fontFamily: InjaTheme.fontFamilyFa,
+                fontSize: 12.5,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -105,6 +187,21 @@ class InjaSettingsView extends StatelessWidget {
                     key: const ValueKey('settings_list_view'),
                     padding: const EdgeInsets.only(bottom: 12),
                     children: [
+                      // 0. Account Custom Remote Password (Exclusive to registered users; runs alongside temp password)
+                      _sectionCard(
+                        p: p,
+                        icon: Icons.vpn_key_rounded,
+                        title: isFa
+                            ? 'امنیت اتصال و پسورد اختصاصی حساب'
+                            : 'Connection Security & Personal Custom Password',
+                        child: _buildCustomPasswordSection(
+                          context: context,
+                          p: p,
+                          isFa: isFa,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+
                       // 1. General, Startup & Recording
                       _sectionCard(
                         p: p,
@@ -670,6 +767,213 @@ class InjaSettingsView extends StatelessWidget {
               ),
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCustomPasswordSection({
+    required BuildContext context,
+    required InjaPalette p,
+    required bool isFa,
+  }) {
+    final isDark = p.brightness == Brightness.dark;
+    final enabled = controller.customPasswordEnabled;
+    final isPortable = controller.isPortable;
+    final isLoggedIn = controller.isLoggedIn;
+
+    final subtitle = isPortable
+        ? (isFa
+            ? 'در نسخه پرتابل بدون اکانت، پسورد اختصاصی قابل ذخیره در حساب کاربری نیست.'
+            : 'Portable mode does not store an account-bound custom password.')
+        : !isLoggedIn
+            ? (isFa
+                ? 'مخصوص کاربران ثبت‌نامی — پس از ورود، در کنار رمز موقت فعال می‌شود و به شکل کاملاً رمزی و غیرقابل‌مشاهده روی سرور ذخیره می‌گردد.'
+                : 'Registered accounts only — active alongside temporary password with irreversible server encryption.')
+            : enabled
+                ? (isFa
+                    ? 'فعال در کنار رمز موقت • ذخیره یک‌طرفه و محرمانه بدون امکان مشاهده روی سرور • فراموشی فقط با ریست ایمیلی'
+                    : 'Active alongside temporary password • One-way encrypted with zero server visibility • Reset via email if forgotten')
+                : (isFa
+                    ? 'در کنار رمز موقت فعال می‌شود (حداقل ۱۰ کاراکتر شامل حرف انگلیسی، عدد و یک کاراکتر ویژه مثل alireza@9090)'
+                    : 'Works alongside your temporary password (min 10 chars: letter + digit + symbol, e.g. alireza@9090)');
+
+    return Container(
+      key: const ValueKey('settings_custom_password_card'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+      decoration: BoxDecoration(
+        color: enabled
+            ? p.violetSoft.withOpacity(isDark ? 0.35 : 0.65)
+            : (isDark ? p.bgSubtle.withOpacity(0.85) : p.surface),
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(
+          color: enabled
+              ? p.violet.withOpacity(isDark ? 0.65 : 0.45)
+              : p.borderStrong.withOpacity(isDark ? 0.7 : 0.85),
+          width: enabled ? 1.3 : 1.0,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            key: const ValueKey('settings_custom_password_tile'),
+            borderRadius: BorderRadius.circular(10),
+            onTap: isPortable
+                ? null
+                : () => _handleCustomPasswordToggle(context, !enabled),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 7,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            isFa
+                                ? 'فعال‌سازی پسورد اختصاصی خودم'
+                                : 'Enable my personal custom password',
+                            style: TextStyle(
+                              fontFamily: InjaTheme.fontFamilyFa,
+                              fontSize: 12.8,
+                              fontWeight: FontWeight.w800,
+                              color: isPortable ? p.fgMuted : p.fg,
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: enabled
+                                  ? p.emeraldSoft
+                                  : (!isLoggedIn ? p.amberSoft : p.violetSoft),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: (enabled
+                                        ? p.emerald
+                                        : (!isLoggedIn ? p.amber : p.violet))
+                                    .withOpacity(0.4),
+                              ),
+                            ),
+                            child: Text(
+                              enabled
+                                  ? (isFa ? 'فعال • رمزی' : 'Active • Encrypted')
+                                  : (!isLoggedIn
+                                      ? (isFa ? 'ویژه کاربران ثبت‌نامی' : 'Registered users')
+                                      : (isFa ? 'غیرفعال' : 'Off')),
+                              style: TextStyle(
+                                fontFamily: InjaTheme.fontFamilyFa,
+                                fontSize: 10.2,
+                                fontWeight: FontWeight.w700,
+                                color: enabled
+                                    ? p.emerald
+                                    : (!isLoggedIn ? p.amber : p.violet),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        subtitle,
+                        style: TextStyle(
+                          fontFamily: InjaTheme.fontFamilyFa,
+                          fontSize: 10.9,
+                          height: 1.45,
+                          color: p.fgSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                _buildClearSwitch(
+                  key: const ValueKey('settings_custom_password_switch'),
+                  p: p,
+                  value: enabled,
+                  enabled: !isPortable,
+                  onChanged: (next) => _handleCustomPasswordToggle(context, next),
+                ),
+              ],
+            ),
+          ),
+          if (enabled && isLoggedIn && !isPortable) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                OutlinedButton.icon(
+                  key: const ValueKey('settings_custom_password_change_btn'),
+                  onPressed: () => _openCustomPasswordDialog(
+                    context,
+                    InjaCustomPasswordDialogMode.change,
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(color: p.violet.withOpacity(0.55)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 6,
+                    ),
+                    minimumSize: const Size(0, 32),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  icon: Icon(Icons.edit_rounded, size: 14, color: p.violet),
+                  label: Text(
+                    isFa ? 'تغییر پسورد اختصاصی' : 'Change Custom Password',
+                    style: TextStyle(
+                      fontFamily: InjaTheme.fontFamilyFa,
+                      fontSize: 11.3,
+                      fontWeight: FontWeight.w700,
+                      color: p.violet,
+                    ),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('settings_custom_password_reset_btn'),
+                  onPressed: () => _openCustomPasswordDialog(
+                    context,
+                    InjaCustomPasswordDialogMode.emailReset,
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(color: p.borderStrong),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 6,
+                    ),
+                    minimumSize: const Size(0, 32),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  icon: Icon(
+                    Icons.mark_email_read_outlined,
+                    size: 14,
+                    color: p.indigo,
+                  ),
+                  label: Text(
+                    isFa ? 'فراموشی / ریست با ایمیل' : 'Forgot / Reset via Email',
+                    style: TextStyle(
+                      fontFamily: InjaTheme.fontFamilyFa,
+                      fontSize: 11.3,
+                      fontWeight: FontWeight.w700,
+                      color: p.indigo,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );

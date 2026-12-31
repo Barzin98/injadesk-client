@@ -636,5 +636,162 @@ class InjaApiService {
       return false;
     }
   }
+
+  /// Fetches the authenticated user's custom remote password status (never returns hash/plaintext).
+  Future<InjaCustomPasswordStatus?> fetchCustomPasswordStatus({
+    required String bearerToken,
+    String? deviceUuid,
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/v1/account/custom-password/status');
+    final resp = await _client
+        .get(uri, headers: _headers(bearerToken, deviceUuid))
+        .timeout(const Duration(seconds: 8));
+    if (resp.statusCode >= 200 && resp.statusCode < 300) {
+      final map = _decodeResponseMap(resp);
+      return InjaCustomPasswordStatus.fromJson(map);
+    }
+    return null;
+  }
+
+  /// Saves a one-way Argon2id+pepper hashed custom remote password on the account.
+  Future<InjaCustomPasswordResult> setCustomPassword({
+    required String bearerToken,
+    required String password,
+    required String confirmPassword,
+    String? currentPassword,
+    String? deviceUuid,
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/v1/account/custom-password');
+    final resp = await _client
+        .post(
+          uri,
+          headers: _headers(bearerToken, deviceUuid),
+          body: jsonEncode({
+            'password': password,
+            'confirm_password': confirmPassword,
+            if (currentPassword != null && currentPassword.isNotEmpty)
+              'current_password': currentPassword,
+          }),
+        )
+        .timeout(const Duration(seconds: 12));
+    return InjaCustomPasswordResult.fromResponse(_decodeResponseMap(resp), resp.statusCode);
+  }
+
+  /// Disables the custom remote password after verifying the current one.
+  Future<InjaCustomPasswordResult> disableCustomPassword({
+    required String bearerToken,
+    required String currentPassword,
+    String? deviceUuid,
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/v1/account/custom-password/disable');
+    final resp = await _client
+        .post(
+          uri,
+          headers: _headers(bearerToken, deviceUuid),
+          body: jsonEncode({'current_password': currentPassword}),
+        )
+        .timeout(const Duration(seconds: 12));
+    return InjaCustomPasswordResult.fromResponse(_decodeResponseMap(resp), resp.statusCode);
+  }
+
+  /// Requests a 6-digit email verification code to reset a forgotten custom remote password.
+  Future<InjaCustomPasswordResult> requestCustomPasswordReset({
+    required String bearerToken,
+    String? deviceUuid,
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/v1/account/custom-password/reset/request');
+    final resp = await _client
+        .post(
+          uri,
+          headers: _headers(bearerToken, deviceUuid),
+          body: '{}',
+        )
+        .timeout(const Duration(seconds: 12));
+    return InjaCustomPasswordResult.fromResponse(_decodeResponseMap(resp), resp.statusCode);
+  }
+
+  /// Confirms the 6-digit email OTP to either revoke or replace the forgotten custom password.
+  Future<InjaCustomPasswordResult> confirmCustomPasswordReset({
+    required String bearerToken,
+    required String code,
+    String? newPassword,
+    String? confirmNewPassword,
+    String? deviceUuid,
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/v1/account/custom-password/reset/confirm');
+    final resp = await _client
+        .post(
+          uri,
+          headers: _headers(bearerToken, deviceUuid),
+          body: jsonEncode({
+            'code': code.trim(),
+            if (newPassword != null && newPassword.isNotEmpty) ...{
+              'new_password': newPassword,
+              'confirm_new_password': confirmNewPassword ?? newPassword,
+            },
+          }),
+        )
+        .timeout(const Duration(seconds: 12));
+    return InjaCustomPasswordResult.fromResponse(_decodeResponseMap(resp), resp.statusCode);
+  }
 }
+
+/// Status metadata for the account's one-way hashed custom remote password.
+class InjaCustomPasswordStatus {
+  final bool enabled;
+  final int version;
+  final bool hasEmail;
+  final String maskedEmail;
+
+  const InjaCustomPasswordStatus({
+    required this.enabled,
+    this.version = 0,
+    this.hasEmail = false,
+    this.maskedEmail = '',
+  });
+
+  factory InjaCustomPasswordStatus.fromJson(Map<String, dynamic> json) {
+    return InjaCustomPasswordStatus(
+      enabled: json['enabled'] == true,
+      version: (json['version'] is num) ? (json['version'] as num).toInt() : 0,
+      hasEmail: json['has_email'] == true,
+      maskedEmail: (json['masked_email'] ?? '').toString(),
+    );
+  }
+}
+
+/// Result of custom password mutation or email OTP reset endpoints.
+class InjaCustomPasswordResult {
+  final bool ok;
+  final bool enabled;
+  final int version;
+  final String maskedEmail;
+  final String? messageFa;
+  final String? errorEn;
+  final int statusCode;
+
+  const InjaCustomPasswordResult({
+    required this.ok,
+    this.enabled = false,
+    this.version = 0,
+    this.maskedEmail = '',
+    this.messageFa,
+    this.errorEn,
+    this.statusCode = 200,
+  });
+
+  factory InjaCustomPasswordResult.fromResponse(Map<String, dynamic> map, int statusCode) {
+    final success = statusCode >= 200 && statusCode < 300 && (map['ok'] == true || map['error'] == null);
+    return InjaCustomPasswordResult(
+      ok: success,
+      enabled: map['enabled'] == true,
+      version: (map['version'] is num) ? (map['version'] as num).toInt() : 0,
+      maskedEmail: (map['masked_email'] ?? '').toString(),
+      messageFa: map['message_fa']?.toString(),
+      errorEn: map['error']?.toString(),
+      statusCode: statusCode,
+    );
+  }
+}
+
 

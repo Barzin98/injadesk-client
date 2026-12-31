@@ -56,8 +56,12 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
   late final InjaSessionController _sessionController;
   late final InjaCrashTelemetry _crashTelemetry;
   final InjaDpapiVault _vault = const InjaDpapiVault();
+  static const String _cbQueryOnlines = 'callback_query_onlines';
+  static const String _presenceHandlerKey = 'injadesk_desktop_host';
+
   Timer? _syncTimer;
   Timer? _heartbeatTimer;
+  Timer? _presencePollTimer;
   Timer? _updatePollTimer;
   StreamSubscription<Uri>? _oauthSub;
   StreamSubscription? _uniLinksSub;
@@ -145,6 +149,8 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
     final savedLockAmount = int.tryParse(_safeOpt('injadesk-password-lock-amount').trim()) ?? 1;
     final savedLockUnit = InjaAppController.parseLockTimeUnit(_safeOpt('injadesk-password-lock-unit'));
     final savedLastUpdateMs = int.tryParse(_safeOpt('injadesk-update-prompt-last-ts').trim());
+    final savedCustomPwEnabled = _safeOpt('injadesk-custom-password-enabled') == 'Y';
+    final savedCustomPwVersion = int.tryParse(_safeOpt('injadesk-custom-password-version').trim()) ?? 0;
 
     _controller = InjaAppController(
       initialLang: initialLang,
@@ -161,6 +167,8 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
       lastUpdatePromptAt: savedLastUpdateMs != null
           ? DateTime.fromMillisecondsSinceEpoch(savedLastUpdateMs)
           : null,
+      customPasswordEnabled: savedCustomPwEnabled,
+      customPasswordVersion: savedCustomPwVersion,
       settings: InjaSettingsState(
         startWithWindows: _safeOpt('stop-service') != 'Y',
         closeToTray: true,
@@ -201,6 +209,12 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
       _crashTelemetry.enabled = _controller.settings.crashTelemetryEnabled;
     });
 
+    platformFFI.registerEventHandler(
+      _cbQueryOnlines,
+      _presenceHandlerKey,
+      _handleHbbsOnlineStates,
+    );
+
     _uniLinksSub = listenUniLinks(handleByFlutter: true);
     _oauthSub = InjaOAuthDeepLinkBus.instance.stream.listen((uri) {
       unawaited(handleOAuthDeepLink(uri));
@@ -219,6 +233,11 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
     _heartbeatTimer = Timer.periodic(const Duration(seconds: 45), (_) {
       _pollHeartbeatAndFactoryReset();
     });
+    // Zero-overhead presence poller: skips completely while in tray or active session;
+    // queries hbbs RAM bitmask directly (TCP 21115) when visible with tracked peers.
+    _presencePollTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      unawaited(_pollTrackedPeersOnline());
+    });
     // Periodic background update check (works seamlessly even while minimized in System Tray)
     _updatePollTimer = Timer.periodic(const Duration(hours: 6), (_) {
       unawaited(_checkAndNotifyUpdateIfDue());
@@ -227,10 +246,12 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
 
   @override
   void dispose() {
+    platformFFI.unregisterEventHandler(_cbQueryOnlines, _presenceHandlerKey);
     _uniLinksSub?.cancel();
     _oauthSub?.cancel();
     _syncTimer?.cancel();
     _heartbeatTimer?.cancel();
+    _presencePollTimer?.cancel();
     _updatePollTimer?.cancel();
     windowManager.removeListener(this);
     _sessionController.dispose();
@@ -241,11 +262,13 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
   @override
   void onWindowFocus() {
     _isHiddenInTray = false;
+    unawaited(_pollTrackedPeersOnline());
   }
 
   @override
   void onWindowRestore() {
     _isHiddenInTray = false;
+    unawaited(_pollTrackedPeersOnline());
   }
 
   @override
@@ -280,9 +303,13 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
         await Future<void>.delayed(Duration(seconds: backoffSeconds[attempt]));
       }
       if (!mounted) return;
+      final wasCustomPwEnabled = _controller.customPasswordEnabled;
       final allocated = await _controller.bootstrapFromServer(
         deviceFingerprint: deviceUuid,
       );
+      if (wasCustomPwEnabled && !_controller.customPasswordEnabled) {
+        await _clearLocalPermanentPassword();
+      }
       if (allocated != null && isValidRawNumericId(allocated.numericId)) {
         _serverIdAllocated = true;
         final targetId = normalizeNumericId(allocated.numericId);
@@ -305,6 +332,7 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
             await bind.mainChangeId(newId: targetId);
           }
         } catch (_) {}
+        unawaited(_pollTrackedPeersOnline());
         return;
       }
     }
@@ -336,6 +364,58 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
     }
   }
 
+  Future<void> _handleHbbsOnlineStates(Map<String, dynamic> evt) async {
+    if (!mounted) return;
+    final onlinesRaw = (evt['onlines'] ?? '').toString();
+    final offlinesRaw = (evt['offlines'] ?? '').toString();
+    final onlines = onlinesRaw
+        .split(',')
+        .map(normalizeNumericId)
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    final offlines = offlinesRaw
+        .split(',')
+        .map(normalizeNumericId)
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    if (onlines.isEmpty && offlines.isEmpty) return;
+    _controller.applyLiveOnlineStates(onlines: onlines, offlines: offlines);
+  }
+
+  Future<void> _pollTrackedPeersOnline() async {
+    if (!mounted || _isHiddenInTray || _sessionController.hasActiveSessions) {
+      return;
+    }
+    final ids = _controller.collectTrackedPeerIds();
+    if (ids.isEmpty) return;
+    try {
+      await bind.queryOnlines(ids: ids);
+    } catch (_) {}
+  }
+
+  /// Applies the user's Custom Remote Password into RustDesk's native local
+  /// challenge-response verifier while keeping BOTH temporary and custom passwords active.
+  Future<bool> _applyLocalPermanentPassword(String password) async {
+    try {
+      final ok = await bind.mainSetPermanentPasswordWithResult(password: password);
+      if (ok) {
+        await bind.mainSetOption(
+          key: 'verification-method',
+          value: 'use-both-passwords',
+        );
+      }
+      return ok;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _clearLocalPermanentPassword() async {
+    try {
+      await bind.mainSetPermanentPasswordWithResult(password: '');
+    } catch (_) {}
+  }
+
   Future<void> _pollHeartbeatAndFactoryReset() async {
     if (_controller.myNumericId.isEmpty) return;
     try {
@@ -359,12 +439,33 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
         final data = jsonDecode(resp.body) as Map<String, dynamic>;
         if (data['factory_reset'] == true) {
           await _executeRemoteFactoryReset();
+          return;
+        }
+        if (_controller.isLoggedIn && data.containsKey('custom_password_enabled')) {
+          final srvEnabled = data['custom_password_enabled'] == true;
+          final srvVersion = (data['custom_password_version'] is num)
+              ? (data['custom_password_version'] as num).toInt()
+              : 0;
+          if (!srvEnabled && _controller.customPasswordEnabled) {
+            await _clearLocalPermanentPassword();
+            _controller.setCustomPasswordState(
+              enabled: false,
+              version: srvVersion,
+            );
+          } else if (srvEnabled != _controller.customPasswordEnabled ||
+              srvVersion != _controller.customPasswordVersion) {
+            _controller.setCustomPasswordState(
+              enabled: srvEnabled,
+              version: srvVersion,
+            );
+          }
         }
       }
     } catch (_) {}
   }
 
   Future<void> _executeRemoteFactoryReset() async {
+    await _clearLocalPermanentPassword();
     await _vault.wipe();
     final fresh = await _controller.api.allocateIdentity(
       deviceFingerprint: 'reset-${DateTime.now().millisecondsSinceEpoch}',
@@ -530,6 +631,8 @@ class _InjaDesktopHostState extends State<InjaDesktopHost> with WindowListener {
     String? displayTitle,
     bool viewOnly = false,
   }) async {
+    _controller.recordConnectedPeer(targetId, customName: displayTitle);
+    unawaited(_pollTrackedPeersOnline());
     if (widget.onOpenSingleWindowSession != null) {
       await widget.onOpenSingleWindowSession!(targetId, displayTitle, viewOnly);
       return;
@@ -686,6 +789,27 @@ Start-Sleep -Seconds 10
   }
 
   Future<void> _handleFullExit() async {
+    if (_controller.myNumericId.isNotEmpty) {
+      try {
+        final uuid = await _resolveDeviceUuid();
+        final uri = Uri.parse('${_controller.api.baseUrl}/api/heartbeat');
+        await http
+            .post(
+              uri,
+              headers: {
+                'Content-Type': 'application/json',
+                if (_controller.accessToken != null)
+                  'Authorization': 'Bearer ${_controller.accessToken}',
+              },
+              body: jsonEncode({
+                'id': _controller.myNumericId,
+                'uuid': uuid,
+                'offline': true,
+              }),
+            )
+            .timeout(const Duration(milliseconds: 1500));
+      } catch (_) {}
+    }
     try {
       await bind.mainStopService();
     } catch (_) {}
@@ -821,6 +945,7 @@ Start-Sleep -Seconds 10
     await windowManager.setResizable(false);
     await windowManager.setSize(const Size(920, 620));
     await windowManager.center();
+    unawaited(_pollTrackedPeersOnline());
     if (mounted) setState(() {});
   }
 
@@ -856,6 +981,8 @@ Start-Sleep -Seconds 10
             onOpenLoginModal: () => _openUnifiedAuthModal(),
             onOpenMyPanelSso: _handleOpenMyPanelSso,
             onStartAutoUpdate: _handleStartAutoUpdate,
+            onApplyLocalPermanentPassword: _applyLocalPermanentPassword,
+            onClearLocalPermanentPassword: _clearLocalPermanentPassword,
             onPickDirectory: (current) => FilePicker.platform.getDirectoryPath(
               initialDirectory: current,
             ),

@@ -259,9 +259,9 @@ void main() {
           ),
         ],
         updateInfo: const InjaUpdateInfo(
-          displayVersion: '2.3',
-          fileVersion: '2.3.0.0',
-          downloadUrl: 'https://dl.injadesk.com/windows/inJaDesk%20Installer%20-%20ver%202.3.exe',
+          displayVersion: '2.4',
+          fileVersion: '2.4.0.0',
+          downloadUrl: 'https://dl.injadesk.com/windows/inJaDesk%20Installer%20-%20ver%202.4.exe',
           portableDownloadUrl: '',
           sha256: '',
           changelogFa: 'بهبود موتور کیفیت هوشمند',
@@ -418,8 +418,8 @@ void main() {
         isLoggedIn: true,
         accessToken: 'test-token',
         updateInfo: const InjaUpdateInfo(
-          displayVersion: '2.3',
-          fileVersion: '2.3.0.0',
+          displayVersion: '2.4',
+          fileVersion: '2.4.0.0',
           downloadUrl: 'https://dl.injadesk.com/windows/test.exe',
           portableDownloadUrl: '',
           sha256: '',

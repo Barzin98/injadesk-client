@@ -26,6 +26,8 @@ class InjaMainWindow extends StatefulWidget {
   final VoidCallback? onOpenLegacyExpertSettings;
   final Future<String?> Function(String currentDir)? onPickDirectory;
   final Future<void> Function(InjaUpdateInfo info)? onStartAutoUpdate;
+  final Future<bool> Function(String password)? onApplyLocalPermanentPassword;
+  final Future<void> Function()? onClearLocalPermanentPassword;
   final bool showWindowControls;
 
   const InjaMainWindow({
@@ -37,6 +39,8 @@ class InjaMainWindow extends StatefulWidget {
     this.onOpenLegacyExpertSettings,
     this.onPickDirectory,
     this.onStartAutoUpdate,
+    this.onApplyLocalPermanentPassword,
+    this.onClearLocalPermanentPassword,
     this.showWindowControls = true,
   });
 
@@ -386,6 +390,11 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                                 onPickDirectory: widget.onPickDirectory,
                                 onOpenLegacyExpertSettings:
                                     widget.onOpenLegacyExpertSettings,
+                                onOpenLoginModal: widget.onOpenLoginModal,
+                                onApplyLocalPermanentPassword:
+                                    widget.onApplyLocalPermanentPassword,
+                                onClearLocalPermanentPassword:
+                                    widget.onClearLocalPermanentPassword,
                               )
                             : _buildHomeBody(context, p, s),
                       ),
@@ -650,6 +659,7 @@ class _InjaMainWindowState extends State<InjaMainWindow>
         if (value == 'panel') {
           await widget.onOpenMyPanelSso?.call();
         } else if (value == 'logout') {
+          await widget.onClearLocalPermanentPassword?.call();
           c.signOut();
         }
       },
@@ -802,14 +812,15 @@ class _InjaMainWindowState extends State<InjaMainWindow>
             child: Row(
               children: [
                 Container(
+                  key: const ValueKey('my_service_online_dot'),
                   width: 10,
                   height: 10,
                   decoration: BoxDecoration(
-                    color: c.serviceReady ? p.emerald : p.amber,
+                    color: c.serviceReady ? p.emerald : p.coral,
                     shape: BoxShape.circle,
                     boxShadow: [
                       BoxShadow(
-                        color: (c.serviceReady ? p.emerald : p.amber).withOpacity(0.48),
+                        color: (c.serviceReady ? p.emerald : p.coral).withOpacity(0.48),
                         blurRadius: 7,
                       ),
                     ],
@@ -1398,10 +1409,10 @@ class _InjaMainWindowState extends State<InjaMainWindow>
               height: 38,
               padding: const EdgeInsets.symmetric(horizontal: 12),
               decoration: BoxDecoration(
-                color: c.serviceReady ? p.emeraldSoft : p.amberSoft,
+                color: c.serviceReady ? p.emeraldSoft : p.coralSoft,
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
-                  color: (c.serviceReady ? p.emerald : p.amber).withOpacity(0.55),
+                  color: (c.serviceReady ? p.emerald : p.coral).withOpacity(0.55),
                   width: 1.15,
                 ),
               ),
@@ -1410,9 +1421,9 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                   Icon(
                     c.serviceReady
                         ? Icons.verified_user_rounded
-                        : Icons.hourglass_top_rounded,
+                        : Icons.wifi_off_rounded,
                     size: 16.5,
-                    color: c.serviceReady ? p.emerald : p.amber,
+                    color: c.serviceReady ? p.emerald : p.coral,
                   ),
                   const SizedBox(width: 7),
                   Expanded(
@@ -1421,14 +1432,14 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                           ? (isFa ? 'شناسه موقت پرتابل' : 'Ephemeral Portable')
                           : (c.serviceReady
                               ? (isFa ? 'آماده دریافت ریموت' : 'Ready for remote')
-                              : (isFa ? 'در حال آماده‌سازی...' : 'Preparing...')),
+                              : (isFa ? 'آفلاین — در حال اتصال...' : 'Offline — Reconnecting...')),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontFamily: InjaTheme.fontFamilyFa,
                         fontSize: 12.0,
                         fontWeight: FontWeight.w800,
-                        color: c.serviceReady ? p.emerald : p.amber,
+                        color: c.serviceReady ? p.emerald : p.coral,
                       ),
                     ),
                   ),
@@ -1436,14 +1447,16 @@ class _InjaMainWindowState extends State<InjaMainWindow>
                   Text(
                     pwLocked
                         ? (isFa ? 'قفل زمان‌دار فعال' : 'Timed lock active')
-                        : (isFa ? 'محافظت‌شده با رمز موقت' : 'Temp-password protected'),
+                        : (c.customPasswordEnabled
+                            ? (isFa ? 'رمز موقت + رمز اختصاصی فعال' : 'Temp + Custom password active')
+                            : (isFa ? 'محافظت‌شده با رمز موقت' : 'Temp-password protected')),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontFamily: InjaTheme.fontFamilyFa,
                       fontSize: 10.8,
                       fontWeight: FontWeight.w700,
-                      color: (c.serviceReady ? p.emerald : p.amber).withOpacity(0.85),
+                      color: (c.serviceReady ? p.emerald : p.coral).withOpacity(0.85),
                     ),
                   ),
                 ],
@@ -2283,13 +2296,20 @@ class _InjaMainWindowState extends State<InjaMainWindow>
           ),
           child: Row(
             children: [
-              // Online / Offline indicator dot
+              // Online / Offline indicator dot (live green/red from hbbs)
               Container(
+                key: ValueKey('peer_online_dot_${peer.numericId}'),
                 width: 9,
                 height: 9,
                 decoration: BoxDecoration(
                   color: peer.isOnline ? p.emerald : p.coral,
                   shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                      color: (peer.isOnline ? p.emerald : p.coral).withOpacity(0.45),
+                      blurRadius: 5,
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(width: 8),
